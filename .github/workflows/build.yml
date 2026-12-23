@@ -1,0 +1,57 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A superseded run is cancelled so a fast fix can take over a slow one.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          # AGP 8.7.3 is built for Gradle 8.x; without this the runner's default Gradle is used.
+          gradle-version: '8.11.1'
+
+      # The key is stored as one base64 line. Decode it only when the secret exists;
+      # otherwise Gradle falls back to its per-machine debug key (UNSTABLE-KEY build).
+      - name: Restore signing key
+        id: key
+        shell: bash
+        run: |
+          if [ -n "${{ secrets.RECALL_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.RECALL_KEYSTORE_BASE64 }}" | base64 -d > recall.p12
+            echo "file=$PWD/recall.p12" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest
+
+      - name: Assemble debug APK
+        env:
+          RECALL_KEYSTORE_FILE: ${{ steps.key.outputs.file }}
+          RECALL_KEYSTORE_PASSWORD: ${{ secrets.RECALL_KEYSTORE_PASSWORD }}
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.key.outputs.file != '' && 'recall-debug.apk' || 'recall-debug-UNSTABLE-KEY.apk' }}
+          path: app/build/outputs/apk/debug/recall-debug.apk
+          if-no-files-found: error
