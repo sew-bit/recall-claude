@@ -114,7 +114,7 @@ private fun Summary(data: StatsData) {
         "Planned ${data.planned} · Done ${data.done} · ${percentText(percent)}",
         style = MaterialTheme.typography.titleMedium
     )
-    ProgressBar((percent ?: 0) / 100f)
+    ProgressBar((percent ?: 0) / 100f, MaterialTheme.colorScheme.onSurface)
     Fact("On time", percentText(data.onTimePercent))
     Fact(
         "Average lateness",
@@ -134,7 +134,7 @@ private fun Summary(data: StatsData) {
     if (data.perSystem.isEmpty()) Caption("Nothing planned or done in this range.")
     data.perSystem.forEach { system ->
         Fact(system.systemName, "${system.done}/${system.planned}")
-        ProgressBar(system.done.toFloat() / system.planned)
+        ProgressBar(system.done.toFloat() / system.planned, MaterialTheme.colorScheme.onSurface)
     }
 }
 
