@@ -44,13 +44,23 @@ interface TopicDao {
     @Query("SELECT * FROM topics")
     suspend fun getAll(): List<TopicEntity>
 
-    @Query("SELECT * FROM topics WHERE activated_on IS NOT NULL")
+    // A topic with subtopics is a container: it is never scheduled, even if a date slipped in.
+    @Query(
+        """SELECT * FROM topics WHERE activated_on IS NOT NULL AND id NOT IN
+        (SELECT parent_id FROM topics WHERE parent_id IS NOT NULL)"""
+    )
     fun observeScheduled(): Flow<List<TopicEntity>>
 
-    @Query("SELECT * FROM topics WHERE activated_on IS NOT NULL")
+    @Query(
+        """SELECT * FROM topics WHERE activated_on IS NOT NULL AND id NOT IN
+        (SELECT parent_id FROM topics WHERE parent_id IS NOT NULL)"""
+    )
     suspend fun getScheduled(): List<TopicEntity>
 
-    @Query("SELECT COUNT(*) FROM topics WHERE activated_on IS NULL AND archived_at IS NULL")
+    @Query(
+        """SELECT COUNT(*) FROM topics WHERE activated_on IS NULL AND archived_at IS NULL
+        AND id NOT IN (SELECT parent_id FROM topics WHERE parent_id IS NOT NULL)"""
+    )
     fun observeDraftCount(): Flow<Int>
 
     @Query("SELECT * FROM topics WHERE id = :id")
@@ -85,12 +95,17 @@ interface TopicDao {
     @Query("UPDATE topics SET rung = :rung, next_due = :nextDue WHERE id = :id")
     suspend fun updateSchedule(id: String, rung: Int, nextDue: String)
 
-    /** Start Day 0. Does nothing to a topic that is already activated or is archived. */
+    /** Start Day 0. Does nothing to a topic that is activated, archived or has subtopics. */
     @Query(
         """UPDATE topics SET activated_on = :activatedOn, rung = :rung, next_due = :nextDue
-        WHERE id = :id AND activated_on IS NULL AND archived_at IS NULL"""
+        WHERE id = :id AND activated_on IS NULL AND archived_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM topics AS child WHERE child.parent_id = :id)"""
     )
     suspend fun activate(id: String, activatedOn: String, rung: Int, nextDue: String): Int
+
+    /** Removes the dates, for a topic that has just become a container. */
+    @Query("UPDATE topics SET activated_on = NULL, next_due = NULL, rung = 1 WHERE id = :id")
+    suspend fun unschedule(id: String)
 
     @Query("UPDATE topics SET archived_at = :archivedAt WHERE id = :id")
     suspend fun setArchivedAt(id: String, archivedAt: Long?)
@@ -126,6 +141,27 @@ interface ReviewDao {
     suspend fun getAll(): List<ReviewEntity>
 
     @Query("DELETE FROM reviews")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface ReadingUndoDao {
+    @Query("SELECT * FROM reading_undo WHERE topic_id = :topicId")
+    suspend fun get(topicId: String): ReadingUndoEntity?
+
+    @Query("SELECT * FROM reading_undo WHERE topic_id = :topicId")
+    fun observe(topicId: String): Flow<ReadingUndoEntity?>
+
+    @Query("SELECT * FROM reading_undo ORDER BY acted_at DESC LIMIT 1")
+    fun observeLatest(): Flow<ReadingUndoEntity?>
+
+    @Upsert
+    suspend fun put(record: ReadingUndoEntity)
+
+    @Query("DELETE FROM reading_undo WHERE topic_id = :topicId")
+    suspend fun delete(topicId: String)
+
+    @Query("DELETE FROM reading_undo")
     suspend fun deleteAll()
 }
 

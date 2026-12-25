@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.recall.app.data.ActionResult
+import com.recall.app.data.LastReading
 import com.recall.app.data.Repository
 import com.recall.app.data.TopicDetail
 import com.recall.app.data.TopicDraft
@@ -59,7 +60,10 @@ sealed interface DetailUiState {
         val canReview: Boolean,
         val parentId: String? = null, // set when this is a subtopic
         val parentTitle: String? = null,
-        val subtopics: List<SubtopicRow> = emptyList()
+        val subtopics: List<SubtopicRow> = emptyList(),
+        val quick: Boolean = false,
+        /** Set while the latest Pass, Lapse or Snooze can still be taken back. */
+        val lastReading: LastReading? = null
     ) : DetailUiState
 }
 
@@ -73,9 +77,10 @@ class TopicDetailViewModel(
 
     val uiState: StateFlow<DetailUiState> = combine(
         repository.observeDetail(topicId),
-        today
-    ) { detail, date ->
-        detail?.toContent(date) ?: DetailUiState.Gone
+        today,
+        repository.observeLastReading(topicId)
+    ) { detail, date, last ->
+        detail?.toContent(date)?.copy(lastReading = last) ?: DetailUiState.Gone
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailUiState.Loading)
@@ -138,6 +143,12 @@ class TopicDetailViewModel(
         viewModelScope.launch { repository.undo(pending.token) }
     }
 
+    /** The lasting Undo, for after the snackbar has gone. */
+    fun undoLastReading() {
+        clearUndo()
+        viewModelScope.launch { repository.undoLastReading(topicId) }
+    }
+
     /** One action at a time, as on Today. */
     private fun act(title: String, action: suspend () -> ActionResult) {
         if (!busyState.compareAndSet(expect = false, update = true)) return
@@ -188,7 +199,8 @@ class TopicDetailViewModel(
             parentTitle = parent?.title,
             subtopics = subtopics.map {
                 SubtopicRow(it.id, it.title, it.rung, it.isDraft, it.archivedAt != null)
-            }
+            },
+            quick = topic.isQuick
         )
     }
 

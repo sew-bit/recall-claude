@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.recall.app.data.SystemEntity
+import com.recall.app.ui.Labels
 import com.recall.app.ui.components.DeleteBlockedDialog
 import com.recall.app.ui.components.DeleteConfirmDialog
 
@@ -54,7 +55,8 @@ fun LibraryScreen(
     onOpenDetail: (topicId: String) -> Unit,
     onAdd: (systemId: String?) -> Unit,
     /** Reports the selected system chip, so Quick add files into it. */
-    onSystemFilter: (systemId: String?) -> Unit = {}
+    onSystemFilter: (systemId: String?) -> Unit = {},
+    onMasterList: (systemId: String?) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     LaunchedEffect(state.loading, state.filter) {
@@ -126,9 +128,21 @@ fun LibraryScreen(
                 }
 
                 val filter = state.filter
+                item(key = "entry-master") {
+                    TextButton(
+                        onClick = { onMasterList((filter as? LibraryFilter.BySystem)?.systemId) },
+                        modifier = Modifier.padding(start = 4.dp)
+                    ) { Text("Master list") }
+                }
                 if (state.groups.isEmpty()) {
                     item(key = "empty") {
-                        Note(if (filter == LibraryFilter.Drafts) "No drafts" else "No topics here")
+                        Note(
+                            when (filter) {
+                                LibraryFilter.Drafts -> "Nothing under ${Labels.UNSCHEDULED}"
+                                LibraryFilter.Quick -> "No quick readings"
+                                else -> "No topics here"
+                            }
+                        )
                     }
                     // Only an empty system can be deleted, so this is where the action lives.
                     if (filter is LibraryFilter.BySystem) {
@@ -179,7 +193,8 @@ private fun FilterChips(state: LibraryUiState, onSelect: (LibraryFilter) -> Unit
     val chips = buildList<Pair<LibraryFilter, String>> {
         add(LibraryFilter.All to "All")
         state.systems.forEach { add(LibraryFilter.BySystem(it.id) to it.name) }
-        add(LibraryFilter.Drafts to "Drafts")
+        add(LibraryFilter.Quick to Labels.QUICK)
+        add(LibraryFilter.Drafts to Labels.UNSCHEDULED)
     }
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -241,7 +256,9 @@ private fun TopicRow(
     val detail = listOfNotNull(
         if (showSystem) topic.systemName ?: LibraryIndex.UNTAGGED else null,
         topic.parentTitle?.let { "in $it" },
-        if (topic.draft) "Draft" else null,
+        if (topic.quick) Labels.QUICK else null,
+        if (topic.subtopicCount > 0) Labels.subtopics(topic.subtopicCount) else null,
+        if (topic.draft && topic.subtopicCount == 0) Labels.UNSCHEDULED else null,
         if (topic.archived) "Archived" else null
     ).joinToString(" · ")
 
@@ -279,6 +296,7 @@ private fun TopicRow(
                 }
             }
             when {
+                topic.subtopicCount > 0 -> Unit // no date, stage or Day 0 of its own
                 !topic.draft -> Text(
                     text = "R${topic.rung}",
                     modifier = Modifier.padding(end = 16.dp),

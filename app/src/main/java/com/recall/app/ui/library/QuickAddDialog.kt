@@ -24,9 +24,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import com.recall.app.ui.Labels
 import com.recall.app.ui.theme.sheetBorder
 
-/** Enter saves the line as a Draft and keeps typing; Add saves what is left and closes. */
+/** Enter saves the line as a Quick reading and keeps typing; Add saves the rest and closes. */
 @Composable
 fun QuickAddDialog(viewModel: QuickAddViewModel, systemId: String?, onDismiss: () -> Unit) {
     val state by viewModel.state.collectAsState()
@@ -55,14 +56,14 @@ fun QuickAddDialog(viewModel: QuickAddViewModel, systemId: String?, onDismiss: (
                         text = input.rest
                     },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                    placeholder = { Text("Topic, then Enter") },
+                    placeholder = { Text("Short reading, then Enter") },
                     maxLines = 3,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences
                     )
                 )
                 Text(
-                    text = "Draft · $target" +
+                    text = "${Labels.QUICK} reading · ${Labels.UNSCHEDULED} · $target" +
                         if (state.added > 0) " · Added ${state.added}" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

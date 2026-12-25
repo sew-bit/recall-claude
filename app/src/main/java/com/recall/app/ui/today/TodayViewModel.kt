@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.recall.app.data.ActionResult
+import com.recall.app.data.LastReading
 import com.recall.app.data.Repository
 import com.recall.app.data.TodaySnapshot
 import com.recall.app.data.UndoToken
@@ -38,7 +39,8 @@ data class TodayRow(
     val daysOverdue: Long,
     val lastReviewed: LocalDate?,
     val lapses: Int,
-    val parentTitle: String? = null
+    val parentTitle: String? = null,
+    val quick: Boolean = false
 )
 
 data class TodayUiState(
@@ -50,7 +52,9 @@ data class TodayUiState(
     val expanded: Boolean = false,
     val hasTopics: Boolean = false, // activated topics
     val hasDrafts: Boolean = false,
-    val nextDue: LocalDate? = null
+    val nextDue: LocalDate? = null,
+    /** Today's latest reading action, while it can still be taken back. */
+    val lastReading: LastReading? = null
 )
 
 data class PendingUndo(val token: UndoToken, val title: String? = null)
@@ -62,8 +66,15 @@ class TodayViewModel(private val repository: Repository) : ViewModel() {
 
     /** All due calculations run on Dispatchers.Default (see flowOn). */
     val uiState: StateFlow<TodayUiState> =
-        combine(date, repository.observeToday(), expanded) { day, snapshot, open ->
-            assemble(day, snapshot, open)
+        combine(
+            date, repository.observeToday(), expanded, repository.observeLastReading()
+        ) { day, snapshot, open, last ->
+            val zone = ZoneId.systemDefault()
+            assemble(day, snapshot, open).copy(
+                lastReading = last?.takeIf {
+                    Scheduler.localDate(Instant.ofEpochMilli(it.actedAt), zone) == day
+                }
+            )
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TodayUiState())
@@ -100,6 +111,14 @@ class TodayViewModel(private val repository: Repository) : ViewModel() {
         undoTimer?.cancel()
         _pendingUndo.value = null
         viewModelScope.launch { repository.undo(token) }
+    }
+
+    /** The lasting Undo, for after the snackbar has gone. */
+    fun undoLastReading() {
+        val last = uiState.value.lastReading ?: return
+        undoTimer?.cancel()
+        _pendingUndo.value = null
+        viewModelScope.launch { repository.undoLastReading(last.topicId) }
     }
 
     fun toggleExpanded() = expanded.update { !it }
@@ -145,7 +164,8 @@ class TodayViewModel(private val repository: Repository) : ViewModel() {
                 lastReviewed = reviews.maxOfOrNull { it.doneAt }
                     ?.let { Scheduler.localDate(Instant.ofEpochMilli(it), zone) },
                 lapses = reviews.count { it.action == ReviewAction.RESET },
-                parentTitle = topic.parentId?.let(snapshot.parentTitles::get)
+                parentTitle = topic.parentId?.let(snapshot.parentTitles::get),
+                quick = topic.isQuick
             )
         }
 

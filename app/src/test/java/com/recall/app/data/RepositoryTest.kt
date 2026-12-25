@@ -183,6 +183,7 @@ class RepositoryTest {
         assertEquals(listOf("Gout", "Lupus", "Vasculitis"), saved.map { it.title })
         assertEquals(saved.map { it.createdAt }.sorted(), saved.map { it.createdAt })
         assertTrue(saved.all { it.isDraft && it.nextDue == null && it.systemId == null })
+        assertTrue(saved.all { it.isQuick })
         val stats = db.stats()
         assertEquals(0, stats.newStarted)
         assertEquals(0, stats.planned)
@@ -199,5 +200,177 @@ class RepositoryTest {
             repo.createQuickTopics(listOf("Gout"), systemId = "gone")
         )
         assertTrue(db.topics.isEmpty())
+    }
+
+    // Parents have no date
+
+    @Test
+    fun firstSubtopicRemovesTheParentsDateAndTakesItOutOfTheQueue() = runBlocking {
+        val parent = dueTopic("Valves")
+        assertEquals(1, db.days.getValue(db.today.toString()).planned)
+
+        val child = draft("Mitral stenosis", parentId = parent)
+
+        val topic = db.topics.getValue(parent)
+        assertNull(topic.nextDue)
+        assertNull(topic.activatedOn)
+        assertTrue(repo.observeToday().first().topics.isEmpty())
+        assertEquals(0, db.days.getValue(db.today.toString()).planned)
+        assertEquals(0, db.days.getValue(db.today.toString()).overdueEnd)
+        val stats = db.stats()
+        assertEquals(0, stats.overdueNow)
+        assertEquals(listOf(0, 0, 0, 0, 0), stats.stageCounts)
+        assertFalse("a parent cannot be started", repo.startDay0(parent))
+        assertEquals(ActionResult.NotEligible, repo.markDone(parent))
+
+        repo.startDay0(child)
+        assertEquals(listOf(1, 0, 0, 0, 0), db.stats().stageCounts)
+    }
+
+    @Test
+    fun removingTheLastSubtopicLeavesAnUnscheduledStandaloneTopic() = runBlocking {
+        val parent = dueTopic("Valves")
+        repo.markDone(parent)
+        val child = draft("Mitral stenosis", parentId = parent)
+        assertEquals("history is kept", 1, db.reviews.size)
+
+        repo.deleteTopic(child)
+
+        assertTrue(db.topics.getValue(parent).isDraft)
+        assertTrue(repo.startDay0(parent))
+        assertEquals(1, db.topics.getValue(parent).rung)
+    }
+
+    @Test
+    fun undoIsRefusedOnceTheTopicHasSubtopics() = runBlocking {
+        val parent = dueTopic("Valves")
+        val token = repo.markDone(parent).token()
+        draft("Mitral stenosis", parentId = parent)
+
+        assertEquals(UndoResult.STALE, repo.undo(token))
+        assertEquals(UndoResult.STALE, repo.undoLastReading(parent))
+        assertNull(db.topics.getValue(parent).nextDue)
+        assertEquals(1, db.reviews.size)
+    }
+
+    // The three kinds
+
+    @Test
+    fun quickReadingsStandAloneAndUseTheSameLadder() = runBlocking {
+        val quick = (repo.createQuickTopics(listOf("ECG leads")) as QuickAddResult.Added).ids.single()
+
+        assertEquals(
+            SaveResult.Invalid(InvalidReason.BAD_PARENT),
+            repo.createTopic(TopicDraft("Child", null, quick))
+        )
+        repo.startDay0(quick)
+        db.passDays(1)
+        repo.openDay(db.today)
+        repo.markDone(quick)
+        assertEquals(2, db.topics.getValue(quick).rung)
+        assertTrue(db.topics.getValue(quick).isQuick)
+    }
+
+    @Test
+    fun aParentCannotBeTurnedIntoAQuickReading() = runBlocking {
+        val parent = draft("Valves")
+        val child = draft("Aortic", parentId = parent)
+
+        repo.updateTopic(parent, TopicDraft("Valves", null, isQuick = true))
+        repo.updateTopic(child, TopicDraft("Aortic", null, isQuick = true))
+
+        assertFalse(db.topics.getValue(parent).isQuick)
+        assertFalse(db.topics.getValue(child).isQuick)
+    }
+
+    // The lasting Undo
+
+    @Test
+    fun lastReadingCanBeUndoneLaterWithoutTheSnackbar() = runBlocking {
+        val id = dueTopic()
+        val before = state()
+        repo.markDone(id)
+        assertEquals(ReadingAction.PASS, db.repository().observeLastReading().first()?.action)
+
+        assertEquals(UndoResult.RESTORED, db.repository().undoLastReading(id))
+
+        assertEquals(before, state())
+        assertNull(repo.observeLastReading(id).first())
+        assertEquals(UndoResult.STALE, repo.undoLastReading(id))
+    }
+
+    @Test
+    fun lastLapseAndSnoozeRestoreExactly() = runBlocking {
+        val id = dueTopic()
+        val start = state()
+        repo.reset(id)
+        repo.undoLastReading(id)
+        assertEquals(start, state())
+
+        repo.snooze(id, Snooze.ONE_DAY)
+        assertEquals(ReadingAction.SNOOZE, repo.observeLastReading(id).first()?.action)
+        repo.undoLastReading(id)
+        assertEquals(start, state())
+        assertTrue(db.undo.isEmpty())
+    }
+
+    @Test
+    fun undoDaysLaterCorrectsEveryDaySince() = runBlocking {
+        val id = dueTopic()
+        val due = db.topics.getValue(id).nextDue
+        val first = db.today.toString()
+        repo.markDone(id)
+        db.passDays(1)
+        repo.openDay(db.today)
+        val second = db.today.toString()
+        db.passDays(1)
+        repo.openDay(db.today)
+
+        repo.undoLastReading(id)
+
+        assertEquals(due, db.topics.getValue(id).nextDue)
+        assertEquals(0, db.days.getValue(first).done)
+        assertEquals(1, db.days.getValue(first).overdueEnd)
+        assertEquals(1, db.days.getValue(second).planned)
+        assertEquals(1, db.days.getValue(second).overdueEnd)
+        assertEquals(1, db.days.getValue(db.today.toString()).overdueEnd)
+    }
+
+    // Master list
+
+    @Test
+    fun masterListAddsUnscheduledTopicsAndSkipsDuplicatesPerSystem() = runBlocking {
+        val cardio = repo.createSystem("Cardio").id()
+        val renal = repo.createSystem("Renal").id()
+        draft("Asthma", systemId = cardio)
+
+        val result = repo.importMasterList(cardio, "asthma\n\n  AF  \nAF\nPericarditis")
+
+        assertEquals(MasterImportResult.Imported(added = 2, skipped = 2), result)
+        val added = db.topics.values.filter { it.systemId == cardio }.sortedBy { it.createdAt }
+        assertEquals(listOf("Asthma", "AF", "Pericarditis"), added.map { it.title })
+        assertTrue(added.all { it.isDraft && !it.isQuick })
+        assertEquals(
+            "the same title is fine in another system",
+            MasterImportResult.Imported(added = 1, skipped = 0),
+            repo.importMasterList(renal, "AF")
+        )
+        assertEquals(0, db.stats().newStarted)
+    }
+
+    @Test
+    fun aParentsPastReviewsStillCountUnderItsSystem() = runBlocking {
+        val cardio = repo.createSystem("Cardio").id()
+        val parent = repo.createTopic(TopicDraft("Valves", cardio), startDay0 = true).id()
+        db.passDays(1)
+        repo.openDay(db.today)
+        repo.markDone(parent)
+
+        draft("Aortic", parentId = parent)
+
+        val stats = db.stats()
+        assertEquals(listOf("Cardio"), stats.perSystem.map { it.systemName })
+        assertEquals(1, stats.perSystem.single().done)
+        assertEquals(listOf(0, 0, 0, 0, 0), stats.stageCounts)
     }
 }

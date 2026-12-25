@@ -49,6 +49,8 @@ import com.recall.app.ui.library.AddEditScreen
 import com.recall.app.ui.library.LibraryScreen
 import com.recall.app.ui.library.LibraryView
 import com.recall.app.ui.library.LibraryViewModel
+import com.recall.app.ui.library.MasterListScreen
+import com.recall.app.ui.library.MasterListViewModel
 import com.recall.app.ui.library.QuickAddDialog
 import com.recall.app.ui.library.QuickAddViewModel
 import com.recall.app.ui.library.TopicDetailScreen
@@ -74,6 +76,11 @@ object Routes {
     const val DETAIL = "detail/{topicId}"
     const val ADD_EDIT = "addedit?topicId={topicId}&systemId={systemId}"
     const val SETTINGS = "settings?openExport={openExport}"
+    const val MASTER_LIST = "masterlist?systemId={systemId}"
+
+    fun masterList(systemId: String? = null): String =
+        if (systemId == null) "masterlist"
+        else "masterlist?${Args.SYSTEM_ID}=${Uri.encode(systemId)}"
 
     fun library(view: LibraryView = LibraryView.ROOT): String = "library?${Args.VIEW}=${view.name}"
 
@@ -125,6 +132,7 @@ fun RecallNavHost(
         Routes.DETAIL -> "Topic"
         Routes.ADD_EDIT -> "Add / Edit"
         Routes.SETTINGS -> "Settings"
+        Routes.MASTER_LIST -> "Master list"
         else -> "Today"
     }
 
@@ -229,7 +237,8 @@ fun RecallNavHost(
                     },
                     onOpenDetail = { navController.navigate(Routes.detail(it)) },
                     onAdd = { navController.navigate(Routes.addEdit(systemId = it)) },
-                    onSystemFilter = { librarySystem = it }
+                    onSystemFilter = { librarySystem = it },
+                    onMasterList = { navController.navigate(Routes.masterList(it)) }
                 )
             }
 
@@ -259,6 +268,18 @@ fun RecallNavHost(
                 AddEditScreen(
                     viewModel = addEditViewModel,
                     onFinished = { navController.popBackStack() }
+                )
+            }
+
+            composable(
+                route = Routes.MASTER_LIST,
+                arguments = listOf(optionalString(Args.SYSTEM_ID))
+            ) {
+                val masterViewModel: MasterListViewModel =
+                    viewModel(factory = MasterListViewModel.factory(repository))
+                MasterListScreen(
+                    viewModel = masterViewModel,
+                    onOpenDetail = { navController.navigate(Routes.detail(it)) }
                 )
             }
 

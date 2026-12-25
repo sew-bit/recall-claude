@@ -46,6 +46,8 @@ data class TopicFormState(
     val canStart: Boolean = false,
     /** Set when editing a subtopic; its system follows the parent. */
     val parentTitle: String? = null,
+    /** Only a topic outside any group can be a Quick reading. */
+    val canBeQuick: Boolean = true,
     val loaded: Boolean = false,
     val error: InvalidReason? = null,
     val deleteBlocked: DeleteResult.Blocked? = null,
@@ -158,8 +160,9 @@ class LibraryViewModel(
                 return@launch
             }
             val parentTitle = existing?.parentId?.let { repository.getTopic(it)?.title }
+            val container = editId?.let { repository.hasSubtopics(it) } == true
             val draft = if (existing != null) {
-                TopicDraft(existing.title, existing.systemId, existing.parentId)
+                TopicDraft(existing.title, existing.systemId, existing.parentId, existing.isQuick)
             } else {
                 TopicDraft("", savedState.get<String>(Args.SYSTEM_ID))
             }
@@ -167,7 +170,9 @@ class LibraryViewModel(
                 it.copy(
                     draft = draft,
                     parentTitle = parentTitle,
-                    canStart = existing == null || (existing.isDraft && existing.archivedAt == null),
+                    canStart = existing == null ||
+                        (existing.isDraft && existing.archivedAt == null && !container),
+                    canBeQuick = existing?.parentId == null && !container,
                     loaded = true
                 )
             }

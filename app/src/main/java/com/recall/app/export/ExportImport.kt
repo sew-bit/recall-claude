@@ -27,8 +27,9 @@ import org.json.JSONTokener
 
 /** Backup format: JSON is complete and importable; CSV is for reading elsewhere. */
 object ExportImport {
-    private const val SCHEMA_VERSION = 3
+    private const val SCHEMA_VERSION = 4
     private const val NO_SUBTOPICS_V2 = 2 // same as 3 without parent_id
+    private const val NO_QUICK_V3 = 3 // same as 4 without is_quick
     private const val FLAT_V1 = 1 // had kinds and parents, and no Drafts
     private val V1_KINDS = setOf("TOPIC", "SUBTOPIC", "QUICK")
     private const val MAX_IMPORT_BYTES = 20 * 1024 * 1024
@@ -55,6 +56,7 @@ object ExportImport {
                 .put("archived_at", orNull(it.archivedAt))
                 .put("created_at", it.createdAt)
                 .put("parent_id", orNull(it.parentId))
+                .put("is_quick", it.isQuick)
         })
         .put("reviews", array(snapshot.reviews) {
             JSONObject()
@@ -94,6 +96,8 @@ object ExportImport {
         // Version 1 also wrote parents, but those backups are flattened on purpose.
         val hasSubtopics = version > NO_SUBTOPICS_V2
 
+        val hasQuick = version > NO_QUICK_V3
+
         val snapshot = ExportSnapshot(
             systems = root.objects("systems") {
                 SystemEntity(it.string("id"), it.string("name"), it.int("sort_order"))
@@ -115,7 +119,12 @@ object ExportImport {
                     },
                     archivedAt = it.longOrNull("archived_at"),
                     createdAt = createdAt,
-                    parentId = if (hasSubtopics) it.stringOrNull("parent_id") else null
+                    parentId = if (hasSubtopics) it.stringOrNull("parent_id") else null,
+                    isQuick = when {
+                        isV1 -> it.string("kind") == "QUICK"
+                        hasQuick -> it.boolean("is_quick")
+                        else -> false
+                    }
                 )
             },
             reviews = root.objects("reviews") {
@@ -142,7 +151,16 @@ object ExportImport {
             }
         )
         validate(snapshot)
-        return snapshot
+        return snapshot.copy(topics = withoutContainerDates(snapshot.topics))
+    }
+
+    /** Older backups could date a topic that has subtopics. */
+    private fun withoutContainerDates(topics: List<TopicEntity>): List<TopicEntity> {
+        val containers = topics.mapNotNullTo(HashSet()) { it.parentId }
+        return topics.map {
+            if (it.id !in containers) it
+            else it.copy(activatedOn = null, nextDue = null, rung = Ladder.MIN_RUNG)
+        }
     }
 
     private fun validate(s: ExportSnapshot) {
@@ -172,11 +190,12 @@ object ExportImport {
                 require(parentId != topic.id) { "Topic is its own parent" }
                 val parent = requireNotNull(topics[parentId]) { "Unknown parent" }
                 require(parent.parentId == null) { "Subtopic of a subtopic" }
+                require(!parent.isQuick && !topic.isQuick) { "Quick reading in a group" }
             }
         }
         s.reviews.forEach { review ->
-            val topic = requireNotNull(topics[review.topicId]) { "Review without topic" }
-            require(!topic.isDraft) { "Review of a draft" }
+            // An unscheduled topic may keep history: it once had, or lost, its subtopics.
+            requireNotNull(topics[review.topicId]) { "Review without topic" }
             require(review.fromRung == null || review.fromRung in rungs) { "Stage out of range" }
         }
         s.dailyStats.forEach {
@@ -214,6 +233,9 @@ object ExportImport {
 
     private fun JSONObject.longOrNull(key: String): Long? = if (isNull(key)) null else long(key)
 
+    private fun JSONObject.boolean(key: String): Boolean =
+        requireNotNull(opt(key) as? Boolean) { "Missing flag $key" }
+
     private fun JSONObject.int(key: String): Int = Math.toIntExact(long(key))
 
     private fun JSONObject.date(key: String): String =
@@ -233,12 +255,12 @@ object ExportImport {
         "topics.csv" to csv(
             listOf(
                 "id", "title", "system_id", "note", "stage", "next_due",
-                "activated_on", "archived_at", "created_at", "parent_id"
+                "activated_on", "archived_at", "created_at", "parent_id", "is_quick"
             ),
             snapshot.topics.map {
                 listOf(
                     it.id, it.title, it.systemId, it.note, it.rung, it.nextDue,
-                    it.activatedOn, it.archivedAt, it.createdAt, it.parentId
+                    it.activatedOn, it.archivedAt, it.createdAt, it.parentId, it.isQuick
                 )
             }
         ),

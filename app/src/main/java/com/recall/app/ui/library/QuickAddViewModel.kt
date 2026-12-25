@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** [added] counts the Drafts saved since the dialog was opened. */
+/** [added] counts the readings saved since the dialog was opened. */
 data class QuickAddState(val added: Int = 0, val error: InvalidReason? = null)
 
 class QuickAddViewModel(private val repository: Repository) : ViewModel() {

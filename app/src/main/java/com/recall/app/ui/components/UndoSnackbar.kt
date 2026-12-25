@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.recall.app.data.ReadingAction
 import com.recall.app.data.UndoToken
 import com.recall.app.ui.theme.sheetBorder
 
@@ -68,4 +69,11 @@ fun UndoSnackbar(
             }
         ) { Text(data.visuals.message) }
     }
+}
+
+/** The wording of the lasting Undo button. */
+fun undoLabel(action: ReadingAction): String = when (action) {
+    ReadingAction.PASS -> "Pass"
+    ReadingAction.LAPSE -> "Lapse"
+    ReadingAction.SNOOZE -> "Snooze"
 }

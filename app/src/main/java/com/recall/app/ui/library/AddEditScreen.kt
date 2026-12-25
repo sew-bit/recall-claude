@@ -14,6 +14,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -35,6 +37,7 @@ import com.recall.app.data.InvalidReason
 import com.recall.app.ui.theme.sheetBorder
 import kotlinx.coroutines.Dispatchers
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddEditScreen(viewModel: LibraryViewModel, onFinished: () -> Unit) {
     // Immediate dispatch keeps the text cursor stable while typing.
@@ -101,6 +104,14 @@ fun AddEditScreen(viewModel: LibraryViewModel, onFinished: () -> Unit) {
                         TextButton(onClick = { newSystemName = null }) { Text("Cancel") }
                     }
                 }
+            }
+
+            if (form.canBeQuick) {
+                FilterChip(
+                    selected = draft.isQuick,
+                    onClick = { viewModel.updateDraft(draft.copy(isQuick = !draft.isQuick)) },
+                    label = { Text("Quick reading") }
+                )
             }
 
             form.error?.let {

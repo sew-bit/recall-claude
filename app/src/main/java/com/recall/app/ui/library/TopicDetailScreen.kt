@@ -52,12 +52,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.recall.app.scheduler.ReviewAction
+import com.recall.app.scheduler.Scheduler
 import com.recall.app.scheduler.Snooze
+import com.recall.app.ui.Labels
 import com.recall.app.ui.components.DeleteConfirmDialog
 import com.recall.app.ui.components.UndoSnackbar
 import com.recall.app.ui.components.shortDate
+import com.recall.app.ui.components.undoLabel
 import com.recall.app.ui.theme.RecallColors
 import com.recall.app.ui.theme.sheetBorder
+import java.time.Instant
+import java.time.ZoneId
 
 @Composable
 fun TopicDetailScreen(
@@ -96,7 +101,10 @@ fun TopicDetailScreen(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val current = state
             if (current is DetailUiState.Content) {
-                DetailContent(current, busy, viewModel, onEdit, onOpen)
+                DetailContent(
+                    current, busy, viewModel, onEdit, onOpen,
+                    showLastUndo = pendingUndo == null // the snackbar offers it meanwhile
+                )
             }
         }
         UndoSnackbar(
@@ -114,10 +122,12 @@ private fun DetailContent(
     busy: Boolean,
     viewModel: TopicDetailViewModel,
     onEdit: (String) -> Unit,
-    onOpen: (String) -> Unit
+    onOpen: (String) -> Unit,
+    showLastUndo: Boolean
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var newSubtopic by rememberSaveable { mutableStateOf("") }
+    val container = content.subtopics.isNotEmpty()
 
     if (confirmDelete) {
         DeleteConfirmDialog(
@@ -169,8 +179,11 @@ private fun DetailContent(
                     text = content.systemName ?: LibraryIndex.UNTAGGED,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (content.draft) {
-                    Text("Draft · not scheduled")
+                if (content.quick) Text("${Labels.QUICK} reading")
+                if (container) {
+                    Text("${Labels.subtopics(content.subtopics.size)} · no date of its own")
+                } else if (content.draft) {
+                    Text("${Labels.UNSCHEDULED} · not scheduled")
                 } else {
                     Text("R${content.rung} · Lapses ${content.lapses}")
                     content.nextDue?.let { due ->
@@ -186,11 +199,25 @@ private fun DetailContent(
             }
         }
 
+        content.lastReading?.takeIf { showLastUndo }?.let { last ->
+            item(key = "undo-last") {
+                TextButton(onClick = viewModel::undoLastReading, enabled = !busy) {
+                    Text(
+                        "Undo ${undoLabel(last.action)} · " + shortDate(
+                            Scheduler.localDate(
+                                Instant.ofEpochMilli(last.actedAt), ZoneId.systemDefault()
+                            )
+                        )
+                    )
+                }
+            }
+        }
+
         if (content.archived) {
             item(key = "unarchive") {
                 OutlinedButton(onClick = viewModel::unarchive) { Text("Unarchive") }
             }
-        } else if (content.draft) {
+        } else if (content.draft && !container) {
             item(key = "start") {
                 Button(
                     onClick = viewModel::startDay0,
@@ -214,8 +241,8 @@ private fun DetailContent(
             }
         }
 
-        // One level only: a subtopic has no subtopics of its own.
-        if (content.parentId == null) {
+        // One level only: a subtopic has no subtopics of its own, and a Quick reading has none.
+        if (content.parentId == null && !content.quick) {
             item(key = "subtopics-title") {
                 Column {
                     HorizontalDivider()
@@ -234,6 +261,15 @@ private fun DetailContent(
                 )
             }
             if (!content.archived) {
+                if (!container && !content.draft) {
+                    item(key = "add-warning") {
+                        Text(
+                            "Adding a subtopic removes this topic's own date.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 item(key = "add-subtopic") {
                     val add = {
                         viewModel.addSubtopic(newSubtopic)
@@ -243,7 +279,7 @@ private fun DetailContent(
                         value = newSubtopic,
                         onValueChange = { newSubtopic = it },
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Add subtopic (Draft)") },
+                        placeholder = { Text("Add subtopic (${Labels.UNSCHEDULED})") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Sentences,
@@ -255,25 +291,28 @@ private fun DetailContent(
             }
         }
 
-        item(key = "history-title") {
-            Column {
-                HorizontalDivider()
+        // A container shows no dates. Its history is kept and returns if it stands alone again.
+        if (!container) {
+            item(key = "history-title") {
+                Column {
+                    HorizontalDivider()
+                    Text(
+                        text = "History (${content.history.size})",
+                        modifier = Modifier.padding(top = 12.dp).semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+            }
+            items(content.history) { row ->
+                val action = when (row.action) {
+                    ReviewAction.DONE -> "Pass"
+                    ReviewAction.RESET -> "Lapse"
+                }
                 Text(
-                    text = "History (${content.history.size})",
-                    modifier = Modifier.padding(top = 12.dp).semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium
+                    listOfNotNull(shortDate(row.date), row.rung?.let { "R$it" }, action)
+                        .joinToString(" · ")
                 )
             }
-        }
-        items(content.history) { row ->
-            val action = when (row.action) {
-                ReviewAction.DONE -> "Pass"
-                ReviewAction.RESET -> "Lapse"
-            }
-            Text(
-                listOfNotNull(shortDate(row.date), row.rung?.let { "R$it" }, action)
-                    .joinToString(" · ")
-            )
         }
     }
 }

@@ -83,6 +83,26 @@ class LibraryIndexTest {
     }
 
     @Test
+    fun threeKindsAreToldApart() {
+        val rows = listOf(
+            topic("Container", draft = true),
+            topic("Child", draft = true).copy(parentId = "Container"),
+            topic("Short", draft = true).copy(isQuick = true),
+            topic("Alone")
+        )
+        fun shown(filter: LibraryFilter) =
+            LibraryIndex.groups(filter, systems, rows).flatMap { it.rows }
+
+        val all = shown(LibraryFilter.All).associateBy { it.title }
+        assertEquals(1, all.getValue("Container").subtopicCount)
+        assertEquals(0, all.getValue("Alone").subtopicCount)
+        assertEquals(listOf("Short"), shown(LibraryFilter.Quick).map { it.title })
+        // A container is not waiting for Day 0; its subtopics are.
+        assertEquals(listOf("Child", "Short"), shown(LibraryFilter.Drafts).map { it.title })
+        assertEquals(LibraryFilter.Quick, LibraryFilter.fromKey(LibraryFilter.Quick.key))
+    }
+
+    @Test
     fun searchCoversArchivedAndDraftsAndIgnoresCase() {
         assertEquals(
             listOf("Old murmur", "Older gout"),

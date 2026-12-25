@@ -21,6 +21,7 @@ class DataTransfer(
     private val reviews = db.reviewDao()
     private val dailyStats = db.dailyStatDao()
     private val settings = db.settingDao()
+    private val readingUndo = db.readingUndoDao()
 
     /** Uncapped counts, computed the same way as the Today header. */
     suspend fun digestCounts(today: LocalDate): DigestCounts {
@@ -95,6 +96,7 @@ class DataTransfer(
 
     // Delete order matters: topics before the systems they reference.
     private suspend fun deleteEverything() {
+        readingUndo.deleteAll()
         reviews.deleteAll()
         topics.deleteAll()
         systems.deleteAll()
@@ -104,7 +106,7 @@ class DataTransfer(
 
     // ladder_days is metadata; it always reflects Ladder.kt, never an imported value.
     private suspend fun seedRequiredSettings() {
-        settings.put(SettingEntity("schema_version", "3"))
+        settings.put(SettingEntity("schema_version", "4"))
         settings.put(SettingEntity("ladder_days", Ladder.intervals.joinToString(",")))
     }
 

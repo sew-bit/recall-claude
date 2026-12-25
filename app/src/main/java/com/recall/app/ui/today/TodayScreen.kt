@@ -34,16 +34,19 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.recall.app.scheduler.Scheduler
 import com.recall.app.scheduler.Snooze
+import com.recall.app.ui.Labels
 import com.recall.app.ui.components.DueRow
 import com.recall.app.ui.components.TriageDrawer
 import com.recall.app.ui.components.UndoSnackbar
 import com.recall.app.ui.components.shortDate
+import com.recall.app.ui.components.undoLabel
 import com.recall.app.ui.theme.RecallColors
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -81,15 +84,29 @@ fun TodayScreen(
     // The snackbar sits below the list, not over it, so it can never cover the drawer.
     Column(modifier.fillMaxSize()) {
         if (!state.loading) Header(state)
+        // Stays after the snackbar has gone, and after a restart.
+        state.lastReading?.takeIf { pending == null }?.let { last ->
+            TextButton(
+                onClick = viewModel::undoLastReading,
+                enabled = !busy,
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
+                Text(
+                    text = "Undo ${undoLabel(last.action)}: ${last.title}",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
         Column(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 state.loading -> Unit
                 !state.hasTopics -> EmptyState(
-                    if (state.hasDrafts) "Nothing started yet" else "No topics yet"
+                    if (state.hasDrafts) "Nothing scheduled yet" else "No topics yet"
                 ) {
                     if (state.hasDrafts) {
                         Text(
-                            text = "Start Day 0 from Library → Drafts",
+                            text = "Start Day 0 from Library → ${Labels.UNSCHEDULED}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -123,6 +140,7 @@ fun TodayScreen(
                                 title = row.title,
                                 systemName = row.systemName,
                                 parentTitle = row.parentTitle,
+                                quick = row.quick,
                                 rung = row.rung,
                                 daysOverdue = row.daysOverdue,
                                 isOpen = open,

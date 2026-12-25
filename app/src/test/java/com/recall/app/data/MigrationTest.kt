@@ -93,4 +93,45 @@ class MigrationTest {
             assertEquals(listOf(listOf<String?>("r")), db.rows("SELECT id FROM reviews"))
         }
     }
+
+    @Test
+    fun versionFourClearsParentDatesButKeepsHistory() {
+        versionTwo().use { db ->
+            db.run(*MIGRATION_2_3_SQL.toTypedArray())
+            db.run("UPDATE topics SET parent_id = 'a' WHERE id = 'd'")
+
+            db.run(*MIGRATION_3_4_SQL.toTypedArray())
+
+            assertEquals(
+                listOf(
+                    listOf("a", null, null, "1", "0"),
+                    listOf("d", null, null, "1", "0")
+                ),
+                db.rows(
+                    "SELECT id, activated_on, next_due, rung, is_quick FROM topics ORDER BY id"
+                )
+            )
+            assertEquals(listOf(listOf<String?>("r")), db.rows("SELECT id FROM reviews"))
+            assertEquals(emptyList<List<String?>>(), db.rows("PRAGMA foreign_key_check"))
+        }
+    }
+
+    @Test
+    fun versionFourLeavesStandaloneDatesAlone() {
+        versionTwo().use { db ->
+            db.run(*MIGRATION_2_3_SQL.toTypedArray())
+            db.run(*MIGRATION_3_4_SQL.toTypedArray())
+
+            assertEquals(
+                listOf(listOf<String?>("a", "2026-12-01", "2027-01-02", "3")),
+                db.rows("SELECT id, activated_on, next_due, rung FROM topics WHERE id = 'a'")
+            )
+            db.run(
+                "INSERT INTO reading_undo VALUES ('a', 'PASS', 'r', 2, '2026-12-20', 3, " +
+                    "'2027-01-02', 7)",
+                "DELETE FROM topics WHERE id = 'a'"
+            )
+            assertEquals(emptyList<List<String?>>(), db.rows("SELECT * FROM reading_undo"))
+        }
+    }
 }

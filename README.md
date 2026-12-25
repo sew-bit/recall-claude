@@ -55,11 +55,13 @@ gradle assembleDebug
 
 To sign a local build with the same key, set `RECALL_KEYSTORE_FILE` (absolute path to `recall.p12`) and `RECALL_KEYSTORE_PASSWORD` first. The APK is at `app/build/outputs/apk/debug/recall-debug.apk`.
 
-## Upgrading to subtopics (database version 3)
+## Upgrading to database version 4
 
-A version 2 database is migrated in place; nothing is deleted. Save JSON first anyway. Backups made by this build cannot be imported by older builds.
+A version 2 or 3 database is migrated in place; no topic or history row is deleted. A topic that has subtopics loses its own dates. Save JSON first anyway. Backups made by this build cannot be imported by older builds.
 
-## Upgrading from a build without Drafts
+“Draft” is now shown as **Started**: a topic that has not had Day 0 yet. The stored data did not change for the rename.
+
+## Upgrading from a build without Started items (database version 1)
 
 The database layout changed and old data is **not** carried over: the first launch starts empty. Save JSON first if you might want it back, then import it.
 
@@ -80,7 +82,7 @@ Later builds signed with the same key install straight over the old one.
 
 Gear icon → **Import JSON** → pick the backup → **Replace**. Import replaces all data; a malformed file changes nothing.
 
-Backups from before drafts (schema 1) still import: every subtopic and quick item becomes an ordinary topic with its schedule and history.
+Backups from schema 1 still import: every subtopic becomes an ordinary topic and every quick item a Quick reading, with its schedule and history.
 
 After a fresh install, allow notifications again and re-check the ColorOS battery setting (Settings screen).
 

@@ -17,6 +17,7 @@ class FakeDatabase {
     val topics = linkedMapOf<String, TopicEntity>()
     val reviews = linkedMapOf<String, ReviewEntity>()
     val days = sortedMapOf<String, DailyStatEntity>()
+    val undo = linkedMapOf<String, ReadingUndoEntity>()
 
     var now: Instant = Instant.parse("2026-12-24T09:00:00Z")
     val today: LocalDate get() = now.atZone(ZoneOffset.UTC).toLocalDate()
@@ -30,6 +31,7 @@ class FakeDatabase {
         topicDao,
         reviewDao,
         dailyStatDao,
+        readingUndoDao,
         object : Transactor {
             override suspend fun <R> run(block: suspend () -> R): R = block()
         },
@@ -54,7 +56,11 @@ class FakeDatabase {
     }
 
     private val topicDao = object : TopicDao {
-        private fun scheduled() = topics.values.filter { !it.isDraft }
+        private fun containers() = topics.values.mapNotNullTo(HashSet()) { it.parentId }
+
+        private fun scheduled() = containers().let { parents ->
+            topics.values.filter { !it.isDraft && it.id !in parents }
+        }
 
         private fun change(id: String, edit: (TopicEntity) -> TopicEntity) {
             topics[id]?.let { topics[id] = edit(it) }
@@ -64,8 +70,10 @@ class FakeDatabase {
         override suspend fun getAll() = topics.values.toList()
         override fun observeScheduled() = read { scheduled() }
         override suspend fun getScheduled() = scheduled()
-        override fun observeDraftCount() =
-            read { topics.values.count { it.isDraft && it.archivedAt == null } }
+        override fun observeDraftCount() = read {
+            val parents = containers()
+            topics.values.count { it.isDraft && it.archivedAt == null && it.id !in parents }
+        }
         override fun observeById(id: String) = read { topics[id] }
         override suspend fun getById(id: String) = topics[id]
         override fun observeParentTitles() = read {
@@ -98,15 +106,18 @@ class FakeDatabase {
             nextDue: String
         ): Int {
             val topic = topics[id] ?: return 0
-            if (!topic.isDraft || topic.archivedAt != null) return 0
+            if (!topic.isDraft || topic.archivedAt != null || id in containers()) return 0
             topics[id] = topic.copy(activatedOn = activatedOn, rung = rung, nextDue = nextDue)
             return 1
         }
+        override suspend fun unschedule(id: String) =
+            change(id) { it.copy(activatedOn = null, nextDue = null, rung = 1) }
         override suspend fun setArchivedAt(id: String, archivedAt: Long?) =
             change(id) { it.copy(archivedAt = archivedAt) }
         override suspend fun deleteById(id: String): Int {
             if (topics.remove(id) == null) return 0
             reviews.values.removeAll { it.topicId == id }
+            undo.remove(id)
             topics.values.filter { it.parentId == id }
                 .forEach { child -> change(child.id) { it.copy(parentId = null) } }
             return 1
@@ -129,6 +140,19 @@ class FakeDatabase {
         override fun observeAll() = read { reviews.values.toList() }
         override suspend fun getAll() = reviews.values.toList()
         override suspend fun deleteAll() = reviews.clear()
+    }
+
+    private val readingUndoDao = object : ReadingUndoDao {
+        override suspend fun get(topicId: String) = undo[topicId]
+        override fun observe(topicId: String) = read { undo[topicId] }
+        override fun observeLatest() = read { undo.values.maxByOrNull { it.actedAt } }
+        override suspend fun put(record: ReadingUndoEntity) {
+            undo[record.topicId] = record
+        }
+        override suspend fun delete(topicId: String) {
+            undo.remove(topicId)
+        }
+        override suspend fun deleteAll() = undo.clear()
     }
 
     private val dailyStatDao = object : DailyStatDao {

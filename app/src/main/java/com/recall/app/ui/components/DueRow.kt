@@ -43,6 +43,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.recall.app.ui.Labels
 import com.recall.app.ui.theme.RecallColors
 import com.recall.app.ui.theme.sheetBorder
 import java.time.LocalDate
@@ -63,7 +64,8 @@ fun DueRow(
     onToggle: () -> Unit,
     onPass: () -> Unit,
     modifier: Modifier = Modifier,
-    parentTitle: String? = null
+    parentTitle: String? = null,
+    quick: Boolean = false
 ) {
     val currentOnPass by rememberUpdatedState(onPass)
     val swipeState = rememberSwipeToDismissBoxState(
@@ -132,6 +134,7 @@ fun DueRow(
                 }
                 Text(
                     text = buildAnnotatedString {
+                        if (quick) append("${Labels.QUICK} · ")
                         append("${systemName ?: "Untagged"} · R$rung · ")
                         if (daysOverdue > 0) {
                             withStyle(SpanStyle(color = RecallColors.Overdue)) {

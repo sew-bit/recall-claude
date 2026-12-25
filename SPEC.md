@@ -16,14 +16,15 @@
 - `settings.ladder_days` (`"1,4,9,18,35"`) is metadata/config only (export/import, future editor). Scheduler never reads it; it reads `Ladder.kt` constants. A future ladder editor (Phase 14) rewrites `Ladder.kt` constants and `settings.ladder_days` together only if it keeps this invariant.
 - Not-done items are never discarded: next_due unchanged; stay overdue; reappear daily until done.
 - Due cap: the Today ledger shows 5 rows with a “Show all (N)” expander. `planned` counts all due incl. hidden.
-- One kind of item: the topic. Its system is optional (shown as `Untagged`).
-- A **subtopic** is a topic with a parent. One level only. It is an ordinary topic otherwise: its own Draft state, Day 0, rung, due date, history, and its own place in Today and Stats. A parent never hides or completes its subtopics. The parent cannot be changed after creation. A subtopic's system follows its parent's. Archiving is per topic. Deleting a parent keeps its subtopics as top-level topics.
-- A topic is a **Draft** until Start Day 0. A Draft has no schedule and no reviews. No split-topic. REREAD dropped. Duration cut.
-- **Quick Topic** is a way to create Drafts, not a kind of item: one Draft per line, never Day 0.
+- One table, three setups. A **standalone topic** has its own dates, stage and history. A **topic with subtopics** is a container. A **Quick reading** is a short reading. A topic’s system is optional (shown as `Untagged`).
+- A **subtopic** is a topic with a parent. One level only; its own Day 0, stage, due date, history and place in Today and Stats. The parent cannot be changed after creation. A subtopic's system follows its parent's. Archiving is per topic.
+- A **container** (a topic with at least one subtopic) has no scheduled, due or last-read date and cannot be started, passed, lapsed or snoozed. Adding the first subtopic removes its `activated_on` and `next_due` and takes it out of today's planned count. Its history rows are kept (past Done figures are unchanged) but not shown. Deleting the last subtopic leaves a standalone topic that has not had Day 0. Deleting a container keeps its subtopics as standalone topics.
+- A topic is **Started** (the on-screen name; code says *draft*, and the database stores no name for it, only a NULL `activated_on`) until Start Day 0. It has no schedule and is excluded from Stats. Note that “Started” means *not yet on the ladder*. No split-topic. REREAD dropped. Duration cut.
+- **Quick** (`is_quick`): never a container or a subtopic. Same ladder, Day 0 and actions as a standalone topic. Created by Quick add, or by the `Quick reading` chip in Add/Edit; shown with a `Quick` text label and its own Library filter.
 - Measurement rule: analytics, rates and charts exist only in Stats. Streaks, goals, timers, badges, XP, confetti and decorative or warning icons exist nowhere. Today header counts (Overdue, Due now, Remaining) are operational queues, not metrics.
 - Colour policy: ink is `#F5F5F7` / `#8E8E98` on black. Chromatic accents mark state only: overdue pressure, rung change, completion progress, export/sync status. On Today the one accent is overdue (header count and row status), always paired with text so colour is never the only signal. Lapse/Snooze/Pass are not red/green coded. Notifications carry no colour coding.
 - Confirm/undo: Pass/Lapse/Archive/Snooze = Undo snackbar naming the topic, 5s or longer if accessibility settings ask; Delete = confirm dialog. Archive reversible. One pending Undo at a time.
-- Undo: Pass deletes the inserted review row and restores rung + next_due; Lapse deletes its RESET row and restores rung + next_due; Snooze restores next_due; Archive clears archived_at. `daily_stats.done` recomputed/decremented on undo; `new_started` is always derived, never counted separately, so there is no orphan history. An undo after midnight also corrects the closed day's `done` and `overdue_end`.
+- Undo: Pass deletes the inserted review row and restores rung + next_due; Lapse deletes its RESET row and restores rung + next_due; Snooze restores next_due; Archive clears archived_at. Lapse count and last-read date come from the review rows, so they follow. The latest Pass, Lapse or Snooze of each topic is also saved in `reading_undo` and stays undoable after the snackbar and after a restart (one step back; on Today only for actions made today, on the topic screen on any day). An undo on a later day corrects the `daily_stats` rows since.
 - Tap: **Pass** button on the right edge (or right-swipe) passes; tapping the row opens its drawer; Snooze and Archive are in the drawer. See Today below.
 - Review actions: `reviews.action` holds only `DONE` and `RESET`. Snooze changes `next_due` only; archive sets `archived_at` only.
 - Foreign keys & delete guards: `topics.parent_id` ON DELETE SET NULL; `topics.system_id` ON DELETE RESTRICT, so deleting a system is blocked while **any** topic references it (active or archived). Deleting a topic cascades its `reviews` after confirm. Active/overdue queries filter `archived_at IS NULL`.
@@ -52,24 +53,24 @@ recall/
       │  └─ java/com/recall/app/
       │     ├─ RecallApp.kt
       │     ├─ MainActivity.kt
-      │     ├─ data/{Entities.kt, Dao.kt, AppDatabase.kt, Migrations.kt, SchemaSql.kt, Repository.kt, DataTransfer.kt, StatsCalculator.kt}
+      │     ├─ data/{Entities.kt, Dao.kt, AppDatabase.kt, Migrations.kt, SchemaSql.kt, MasterList.kt, Repository.kt, DataTransfer.kt, StatsCalculator.kt}
       │     ├─ scheduler/{Ladder.kt, Scheduler.kt}
       │     ├─ work/{DigestWorker.kt, ExportReminderWorker.kt}
       │     ├─ export/ExportImport.kt
       │     └─ ui/
       │        ├─ theme/Theme.kt
-      │        ├─ Nav.kt
+      │        ├─ Nav.kt, Labels.kt
       │        ├─ components/{DueRow.kt, Charts.kt, ConfirmDialogs.kt, UndoSnackbar.kt}
       │        ├─ today/{TodayScreen.kt, TodayViewModel.kt}
-      │        ├─ library/{LibraryIndex.kt, LibraryScreen.kt, QuickAddDialog.kt, QuickAddViewModel.kt, QuickInput.kt, TopicDetailScreen.kt, TopicDetailViewModel.kt, AddEditScreen.kt, LibraryViewModel.kt}
+      │        ├─ library/{LibraryIndex.kt, LibraryScreen.kt, QuickAddDialog.kt, QuickAddViewModel.kt, QuickInput.kt, MasterListScreen.kt, MasterListViewModel.kt, TopicDetailScreen.kt, TopicDetailViewModel.kt, AddEditScreen.kt, LibraryViewModel.kt}
       │        ├─ stats/{StatsScreen.kt, StatsViewModel.kt}
       │        └─ settings/{SettingsScreen.kt, SettingsViewModel.kt}
-      └─ test/java/com/recall/app/{scheduler/{SchedulerTest.kt, LedgerTest.kt}, data/{StatsCalculatorTest.kt, RepositoryTest.kt, FakeDatabase.kt, MigrationTest.kt, BackupTest.kt}, ui/library/{LibraryIndexTest.kt, QuickInputTest.kt}}
+      └─ test/java/com/recall/app/{scheduler/{SchedulerTest.kt, LedgerTest.kt}, data/{StatsCalculatorTest.kt, RepositoryTest.kt, FakeDatabase.kt, MigrationTest.kt, BackupTest.kt, MasterListTest.kt}, ui/library/{LibraryIndexTest.kt, QuickInputTest.kt}}
 ```
 `SchedulerTest.kt` is pure JVM (JUnit only; zero Android/Room/Robolectric imports) so Phase 2 passes before Phase 3 exists. `TopicDetailViewModel.kt` is separate from `LibraryViewModel.kt`.
 
 ## Data schema
-Room version 3. A version 1 database is dropped on upgrade, not migrated. Version 2 migrates in place (`parent_id` added; no row is rewritten). Never rebuild `topics` in a migration: dropping it cascades to `reviews`.
+Room version 4. A version 1 database is dropped on upgrade, not migrated. Versions 2 and 3 migrate in place (2→3 adds `parent_id`; 3→4 adds `is_quick` and `reading_undo`, and removes the dates of any topic that has subtopics). Never rebuild `topics` in a migration: dropping it cascades to `reviews`.
 ```sql
 systems(id TEXT PK, name TEXT UNIQUE, sort_order INT)
 topics(
@@ -78,11 +79,19 @@ topics(
   system_id TEXT NULL REFERENCES systems(id) ON DELETE RESTRICT,
   note TEXT NULL,                  -- not shown; preserved from version 1 backups
   rung INT NOT NULL DEFAULT 1,     -- 1..5, enforced in code
-  next_due TEXT NULL,              -- local ISO yyyy-MM-dd; NULL for a Draft
-  activated_on TEXT NULL,          -- Day 0; NULL for a Draft
+  next_due TEXT NULL,              -- local ISO yyyy-MM-dd; NULL before Day 0 and for containers
+  activated_on TEXT NULL,          -- Day 0; NULL while Started and for containers
   archived_at INTEGER NULL,
   created_at INTEGER NOT NULL,
-  parent_id TEXT NULL REFERENCES topics(id) ON DELETE SET NULL  -- subtopic; one level, enforced in code
+  parent_id TEXT NULL REFERENCES topics(id) ON DELETE SET NULL, -- subtopic; one level, enforced in code
+  is_quick INTEGER NOT NULL DEFAULT 0
+)
+reading_undo(
+  topic_id TEXT PK REFERENCES topics(id) ON DELETE CASCADE,
+  action TEXT,                     -- 'PASS', 'LAPSE' or 'SNOOZE'
+  review_id TEXT NULL,             -- NULL for SNOOZE
+  before_rung INT, before_due TEXT, after_rung INT, after_due TEXT,
+  acted_at INTEGER
 )
 reviews(
   id TEXT PK,
@@ -93,7 +102,7 @@ reviews(
   done_at INTEGER NOT NULL         -- epoch millis
 )
 daily_stats(date TEXT PK, planned INT, done INT, overdue_end INT, new_started INT)
-settings(key TEXT PK, value TEXT)  -- schema_version=3, ladder_days="1,4,9,18,35" (metadata only; Ladder.kt owns transitions)
+settings(key TEXT PK, value TEXT)  -- schema_version=4, ladder_days="1,4,9,18,35" (metadata only; Ladder.kt owns transitions)
 ```
 Indices: `topics(next_due)`, `topics(system_id)`, `topics(parent_id)`, `reviews(topic_id)`, `reviews(done_at)`.
 
@@ -105,17 +114,18 @@ Derived rules:
 - reset rate per rung = RESET grouped by from_rung / all reviews from that rung.
 - snoozing moves `next_due`, so a snoozed review that is passed by the new date counts as on time; Stats says so.
 - planned counts all due incl. rows behind the cap.
-- active topics exclude Drafts and archived rows.
+- active topics exclude Started topics, containers and archived rows.
 - ViewModels expose immutable StateFlow; Repository is sole DB writer; Scheduler is pure.
 
 ## Screens
 These describe the Phase 13 target. The code reaches it PR by PR (see Phase 13 below).
 
 - **Today:** sticky header `Overdue · Due now · Remaining` (Remaining = all pending, including rows behind the cap). One flat ledger, oldest due first, cap 5 + `Show all (N)`. Row: title (max 2 lines), `in <parent>` for a subtopic, system tag (`Untagged` if none), rung, due/overdue status, 48dp **Pass** button on the right edge; right-swipe also passes and has a TalkBack custom action. Tapping the row opens one inline drawer: due date, last reviewed, lapse count, then three equal buttons **Lapse · Snooze · Pass** (Snooze = 1d) and an overflow with Snooze 3d / Archive. Buttons disable while an action runs. The open drawer scrolls into view and the snackbar never covers it. Empty states distinguish “no topics” from “queue clear” and show the next due date.
-- **Library:** system-grouped index with filter chips (All, each system, Drafts) and rung per topic; All and system chips include Drafts, marked `Draft`; every unarchived Draft row has a one-tap `Start Day 0`; subtopics are indented under their parent, or say `in <parent>` when the parent is not listed; search across active and archived; Archived entry. An empty system can be deleted from its own filter.
-- **Quick add:** text button in the top bar of Today and Library. Enter saves the line as a Draft and keeps the field open; pasted lines each become a Draft; `Add` saves what is left and closes. It files into the selected Library system, otherwise `Untagged`.
-- **Add/Edit:** title + optional system (inline “New system”), sticky save bar. A subtopic shows its parent instead of a system picker. Primary action `Save` (Draft when adding); secondary `Save & Start Day 0` while the topic is a Draft. No kind or note fields.
-- **Topic detail:** title, system tag, rung, next due, lapse count, review history ledger. Overflow: Edit, Snooze 1d / 3d, Archive or Unarchive, Delete (confirm). Lapse/Pass when due; Start Day 0 for a Draft. A top-level topic lists its subtopics (open, Start Day 0, add as Draft); a subtopic links to its parent.
+- **Library:** system-grouped index with filter chips (All, each system, Quick, Started) and rung per topic; All and system chips include Started items, marked `Started`; every unarchived Started row has a one-tap `Start Day 0`; a container shows its subtopic count and no stage or button; subtopics are indented under their parent, or say `in <parent>` when the parent is not listed; search across active and archived; `Master list` and Archived entries. An empty system can be deleted from its own filter.
+- **Quick add:** text button in the top bar of Today and Library. Enter saves the line as a Started Quick reading and keeps the field open; pasted lines each become one; `Add` saves what is left and closes. It files into the selected Library system, otherwise `Untagged`.
+- **Master list:** per system (and Untagged): multiline field, one topic per line. Lines are trimmed, inner spaces collapsed, blanks ignored. A title already in that system (any kind, archived included; case ignored) or repeated in the paste is skipped. `New N · Skipped M` and the skipped titles show before adding. New lines become Started standalone topics. The screen lists everything in the system.
+- **Add/Edit:** title + optional system (inline “New system”), sticky save bar. A subtopic shows its parent instead of a system picker. `Quick reading` chip for a topic outside any group. Primary action `Save` (Started when adding); secondary `Save & Start Day 0` while the topic is Started and not a container. No note field.
+- **Topic detail:** title, system tag, rung, next due, lapse count, review history ledger. Overflow: Edit, Snooze 1d / 3d, Archive or Unarchive, Delete (confirm). Lapse/Pass when due; Start Day 0 while Started; `Undo <action> · <date>` for the latest reading action. A top-level topic that is not Quick lists its subtopics (open, Start Day 0, add); a container shows no dates or history; a subtopic links to its parent.
 - **Stats:** pills Today / This Week / This Month (default Week); one layout with `showDetails` (default **false**). Always visible: planned vs done bar with %, on-time rate, average lateness, overdue now, new started, rung distribution R1–R5 (horizontal bars), per-system completion. `Details (5 more)`: 12-week activity heatmap (84 days), 7-day forecast, coverage 30d (% + active topic count), 8-week completion trend (line), reset rate per rung; Export CSV. No time invested.
 - **Settings:** grouped console: Scheduler & Ladder, Background Workers, Data Transfer (JSON + CSV export, JSON import with confirm), Destructive Actions (type DELETE). Also notification status, ColorOS battery guidance, Archived, About.
 
@@ -150,15 +160,15 @@ One PR at a time; each must pass CI before the next starts.
 1. Signing and CI, repo cleanup, README, this spec, `StatsCalculatorTest`.
 2. Theme and navigation (3 tabs + gear stay).
 3. Today and triage.
-4. Drafts / Day 0 and flattening: 4a schema, migration, export/import; 4b Library, Detail, Add/Edit.
+4. Started / Day 0 and flattening: 4a schema, migration, export/import; 4b Library, Detail, Add/Edit.
 5. Stats.
 6. Settings, workers, CSV.
 
-### Draft and Day 0 (PR 4)
-- Adding a topic creates a **Draft**: unscheduled, in the library only. **Start Day 0** activates it: R1, `next_due` = activation date + 1.
-- Drafts are excluded in DAO/Repository queries, not only in the UI, from Today and its counts, every Stats figure and denominator, and the digest.
+### Started and Day 0 (PR 4)
+- Adding a topic creates a **Started** item: unscheduled, in the library only. **Start Day 0** activates it: R1, `next_due` = activation date + 1.
+- Started items are excluded from Today, its counts and the digest by the DAO queries, and from every current Stats figure and denominator by `StatsCalculator`. Containers are excluded the same way.
 - `New started` = topics activated on that date (replaces “first review row”).
-- Export/import preserve Draft state and `parent_id` (backup schema 3). Schema 2 backups import unchanged; v1 backups import flattened, their topics activated on their creation date.
+- Export/import preserve Started state, `parent_id` and `is_quick` (backup schema 4). Schemas 2 and 3 import; dated containers lose their dates on import. v1 backups import flattened, their topics activated on their creation date, quick items as Quick readings. `reading_undo` is not backed up.
 
 ### Flattening (PR 4)
-Existing subtopics and quick items become ordinary topics without losing schedule or history, so no parent is left hidden from review. From then on there is one kind of item. (Version 3 later added an optional parent; see Product rules. It does not restore links flattened here.)
+Existing subtopics and quick items become ordinary topics without losing schedule or history, so no parent is left hidden from review. From then on there is one kind of item. (Versions 3 and 4 later added parents and Quick readings; see Product rules. They do not restore links flattened here.)

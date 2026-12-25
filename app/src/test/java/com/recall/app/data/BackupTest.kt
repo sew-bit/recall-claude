@@ -37,9 +37,22 @@ class BackupTest {
     @Test
     fun versionTwoBackupsStillImport() {
         val text = ExportImport.toJson(snapshot(topic("a")))
-            .replace("\"schema_version\": 3", "\"schema_version\": 2")
+            .replace("\"schema_version\": 4", "\"schema_version\": 2")
 
         assertEquals(snapshot(topic("a")), ExportImport.fromJson(text))
+    }
+
+    @Test
+    fun quickFlagSurvivesAndParentsLoseTheirDates() {
+        val dated = topic("parent").copy(activatedOn = "2026-12-01", nextDue = "2026-12-30", rung = 3)
+        val quick = topic("q").copy(isQuick = true)
+
+        val restored = ExportImport.fromJson(
+            ExportImport.toJson(snapshot(dated, topic("child", "parent"), quick))
+        )
+
+        assertEquals(topic("parent"), restored.topics[0])
+        assertEquals(quick, restored.topics[2])
     }
 
     @Test
@@ -47,7 +60,9 @@ class BackupTest {
         val bad = listOf(
             snapshot(topic("a", parentId = "missing")),
             snapshot(topic("a", parentId = "a")),
-            snapshot(topic("a"), topic("b", "a"), topic("c", "b"))
+            snapshot(topic("a"), topic("b", "a"), topic("c", "b")),
+            snapshot(topic("a").copy(isQuick = true), topic("b", "a")),
+            snapshot(topic("a"), topic("b", "a").copy(isQuick = true))
         )
         bad.forEach {
             assertThrows(IllegalArgumentException::class.java) {

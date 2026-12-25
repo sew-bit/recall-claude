@@ -49,7 +49,9 @@ data class TopicEntity(
     @ColumnInfo(name = "archived_at") val archivedAt: Long?,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     /** Set for a subtopic. One level only; a subtopic has its own schedule. */
-    @ColumnInfo(name = "parent_id") val parentId: String? = null
+    @ColumnInfo(name = "parent_id") val parentId: String? = null,
+    /** A short reading. Never a parent or a subtopic; same ladder as any topic. */
+    @ColumnInfo(name = "is_quick", defaultValue = "0") val isQuick: Boolean = false
 ) {
     val isDraft: Boolean get() = activatedOn == null
 
@@ -80,6 +82,32 @@ data class ReviewEntity(
     @ColumnInfo(name = "from_rung") val fromRung: Int?,
     @ColumnInfo(name = "due_date") val dueDate: String,
     @ColumnInfo(name = "done_at") val doneAt: Long
+)
+
+enum class ReadingAction { PASS, LAPSE, SNOOZE }
+
+/** What the latest reading action on a topic changed, so it can be taken back later. */
+@Entity(
+    tableName = "reading_undo",
+    foreignKeys = [
+        ForeignKey(
+            entity = TopicEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["topic_id"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ]
+)
+data class ReadingUndoEntity(
+    @PrimaryKey @ColumnInfo(name = "topic_id") val topicId: String,
+    val action: ReadingAction,
+    /** The history row the action added. Null for Snooze, which adds none. */
+    @ColumnInfo(name = "review_id") val reviewId: String?,
+    @ColumnInfo(name = "before_rung") val beforeRung: Int,
+    @ColumnInfo(name = "before_due") val beforeDue: String,
+    @ColumnInfo(name = "after_rung") val afterRung: Int,
+    @ColumnInfo(name = "after_due") val afterDue: String,
+    @ColumnInfo(name = "acted_at") val actedAt: Long
 )
 
 @Entity(tableName = "daily_stats")

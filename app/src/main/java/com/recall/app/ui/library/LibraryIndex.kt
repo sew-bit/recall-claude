@@ -7,6 +7,7 @@ import com.recall.app.data.TopicEntity
 sealed class LibraryFilter(val key: String) {
     data object All : LibraryFilter("all")
     data object Drafts : LibraryFilter("drafts")
+    data object Quick : LibraryFilter("quick")
     data class BySystem(val systemId: String) : LibraryFilter(PREFIX + systemId)
 
     companion object {
@@ -14,6 +15,7 @@ sealed class LibraryFilter(val key: String) {
 
         fun fromKey(key: String): LibraryFilter = when {
             key == Drafts.key -> Drafts
+            key == Quick.key -> Quick
             key.startsWith(PREFIX) -> BySystem(key.removePrefix(PREFIX))
             else -> All
         }
@@ -31,7 +33,10 @@ data class LibraryRow(
     /** Named on the row only when the parent is not the row just above. */
     val parentTitle: String? = null,
     /** Listed directly under its parent. */
-    val nested: Boolean = false
+    val nested: Boolean = false,
+    val quick: Boolean = false,
+    /** Above zero, this is a container: it has no dates of its own. */
+    val subtopicCount: Int = 0
 )
 
 /** [systemId] is null for the Untagged group. */
@@ -61,10 +66,12 @@ object LibraryIndex {
         systems: List<SystemEntity>,
         topics: List<TopicEntity>
     ): List<LibraryGroup> {
+        val counts = subtopicCounts(topics)
         val shown = topics.filter { topic ->
             topic.archivedAt == null && when (filter) {
                 LibraryFilter.All -> true
-                LibraryFilter.Drafts -> topic.isDraft
+                LibraryFilter.Drafts -> topic.isDraft && topic.id !in counts
+                LibraryFilter.Quick -> topic.isQuick
                 is LibraryFilter.BySystem -> topic.systemId == filter.systemId
             }
         }
@@ -74,7 +81,7 @@ object LibraryIndex {
         val titles = titles(topics)
         return ordered.mapNotNull { (id, name) ->
             bySystem[id]?.let { members ->
-                LibraryGroup(id, name, nest(members.map { row(it, systems, titles) }))
+                LibraryGroup(id, name, nest(members.map { row(it, systems, titles, counts) }))
             }
         }
     }
@@ -98,24 +105,30 @@ object LibraryIndex {
         val needle = query.trim()
         if (needle.isEmpty()) return emptyList()
         val titles = titles(topics)
+        val counts = subtopicCounts(topics)
         return topics.filter { it.title.contains(needle, ignoreCase = true) }
-            .map { row(it, systems, titles) }
+            .map { row(it, systems, titles, counts) }
             .sortedWith(BY_TITLE)
     }
 
     fun archived(systems: List<SystemEntity>, topics: List<TopicEntity>): List<LibraryRow> {
         val titles = titles(topics)
+        val counts = subtopicCounts(topics)
         return topics.filter { it.archivedAt != null }
             .sortedByDescending { it.archivedAt }
-            .map { row(it, systems, titles) }
+            .map { row(it, systems, titles, counts) }
     }
 
     private fun titles(topics: List<TopicEntity>) = topics.associate { it.id to it.title }
 
+    private fun subtopicCounts(topics: List<TopicEntity>): Map<String, Int> =
+        topics.mapNotNull { it.parentId }.groupingBy { it }.eachCount()
+
     private fun row(
         topic: TopicEntity,
         systems: List<SystemEntity>,
-        titles: Map<String, String>
+        titles: Map<String, String>,
+        counts: Map<String, Int>
     ) = LibraryRow(
         id = topic.id,
         title = topic.title,
@@ -124,6 +137,8 @@ object LibraryIndex {
         draft = topic.isDraft,
         archived = topic.archivedAt != null,
         parentId = topic.parentId,
-        parentTitle = topic.parentId?.let(titles::get)
+        parentTitle = topic.parentId?.let(titles::get),
+        quick = topic.isQuick,
+        subtopicCount = counts[topic.id] ?: 0
     )
 }

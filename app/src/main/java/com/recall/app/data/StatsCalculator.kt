@@ -43,8 +43,10 @@ object StatsCalculator {
         val doneInRange = done.filter { it.date in start..today }
         val doneByDate = done.groupingBy { it.date }.eachCount()
 
-        // Drafts have no schedule: they are in no figure and no denominator.
-        val scheduled = topics.filter { !it.isDraft }
+        // Unscheduled topics and containers are in no current figure and no denominator.
+        // Their past reviews, if any, still count as work that was done.
+        val containers = topics.mapNotNullTo(HashSet()) { it.parentId }
+        val scheduled = topics.filter { !it.isDraft && it.id !in containers }
         val active = scheduled.mapNotNull { it.toSchedItem() }.filter(Scheduler::isSchedulable)
         val due = active.filter { !it.nextDue.isAfter(today) }
 
