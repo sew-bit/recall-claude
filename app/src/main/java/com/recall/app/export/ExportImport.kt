@@ -27,7 +27,8 @@ import org.json.JSONTokener
 
 /** Backup format: JSON is complete and importable; CSV is for reading elsewhere. */
 object ExportImport {
-    private const val SCHEMA_VERSION = 2
+    private const val SCHEMA_VERSION = 3
+    private const val NO_SUBTOPICS_V2 = 2 // same as 3 without parent_id
     private const val FLAT_V1 = 1 // had kinds and parents, and no Drafts
     private val V1_KINDS = setOf("TOPIC", "SUBTOPIC", "QUICK")
     private const val MAX_IMPORT_BYTES = 20 * 1024 * 1024
@@ -53,6 +54,7 @@ object ExportImport {
                 .put("activated_on", orNull(it.activatedOn))
                 .put("archived_at", orNull(it.archivedAt))
                 .put("created_at", it.createdAt)
+                .put("parent_id", orNull(it.parentId))
         })
         .put("reviews", array(snapshot.reviews) {
             JSONObject()
@@ -87,10 +89,10 @@ object ExportImport {
         require(root != null) { "Not a JSON object" }
         require(tokener.nextClean() == '\u0000') { "Unexpected data after JSON" }
         val version = root.long("schema_version")
-        require(version == SCHEMA_VERSION.toLong() || version == FLAT_V1.toLong()) {
-            "Unsupported version"
-        }
+        require(version in FLAT_V1.toLong()..SCHEMA_VERSION.toLong()) { "Unsupported version" }
         val isV1 = version == FLAT_V1.toLong()
+        // Version 1 also wrote parents, but those backups are flattened on purpose.
+        val hasSubtopics = version > NO_SUBTOPICS_V2
 
         val snapshot = ExportSnapshot(
             systems = root.objects("systems") {
@@ -112,7 +114,8 @@ object ExportImport {
                         it.dateOrNull("activated_on")
                     },
                     archivedAt = it.longOrNull("archived_at"),
-                    createdAt = createdAt
+                    createdAt = createdAt,
+                    parentId = if (hasSubtopics) it.stringOrNull("parent_id") else null
                 )
             },
             reviews = root.objects("reviews") {
@@ -164,6 +167,11 @@ object ExportImport {
             require(topic.systemId == null || topic.systemId in systemIds) { "Unknown system" }
             require((topic.nextDue == null) == (topic.activatedOn == null)) {
                 "Half-scheduled topic"
+            }
+            topic.parentId?.let { parentId ->
+                require(parentId != topic.id) { "Topic is its own parent" }
+                val parent = requireNotNull(topics[parentId]) { "Unknown parent" }
+                require(parent.parentId == null) { "Subtopic of a subtopic" }
             }
         }
         s.reviews.forEach { review ->
@@ -225,12 +233,12 @@ object ExportImport {
         "topics.csv" to csv(
             listOf(
                 "id", "title", "system_id", "note", "stage", "next_due",
-                "activated_on", "archived_at", "created_at"
+                "activated_on", "archived_at", "created_at", "parent_id"
             ),
             snapshot.topics.map {
                 listOf(
                     it.id, it.title, it.systemId, it.note, it.rung, it.nextDue,
-                    it.activatedOn, it.archivedAt, it.createdAt
+                    it.activatedOn, it.archivedAt, it.createdAt, it.parentId
                 )
             }
         ),

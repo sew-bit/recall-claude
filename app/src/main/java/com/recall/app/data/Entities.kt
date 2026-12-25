@@ -27,9 +27,15 @@ data class SystemEntity(
             parentColumns = ["id"],
             childColumns = ["system_id"],
             onDelete = ForeignKey.RESTRICT
+        ),
+        ForeignKey(
+            entity = TopicEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["parent_id"],
+            onDelete = ForeignKey.SET_NULL
         )
     ],
-    indices = [Index("next_due"), Index("system_id")]
+    indices = [Index("next_due"), Index("system_id"), Index("parent_id")]
 )
 data class TopicEntity(
     @PrimaryKey val id: String,
@@ -41,7 +47,9 @@ data class TopicEntity(
     @ColumnInfo(name = "next_due") val nextDue: String?,
     @ColumnInfo(name = "activated_on") val activatedOn: String?,
     @ColumnInfo(name = "archived_at") val archivedAt: Long?,
-    @ColumnInfo(name = "created_at") val createdAt: Long
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    /** Set for a subtopic. One level only; a subtopic has its own schedule. */
+    @ColumnInfo(name = "parent_id") val parentId: String? = null
 ) {
     val isDraft: Boolean get() = activatedOn == null
 
@@ -90,3 +98,5 @@ data class SettingEntity(
 )
 
 data class RefCounts(val active: Int, val archived: Int)
+
+data class ParentTitle(val id: String, val title: String)

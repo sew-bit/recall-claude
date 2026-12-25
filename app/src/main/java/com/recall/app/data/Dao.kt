@@ -59,6 +59,17 @@ interface TopicDao {
     @Query("SELECT * FROM topics WHERE id = :id")
     suspend fun getById(id: String): TopicEntity?
 
+    /** Titles only, so a Draft parent can be named without loading Drafts into Today. */
+    @Query(
+        """SELECT id, title FROM topics
+        WHERE id IN (SELECT parent_id FROM topics WHERE parent_id IS NOT NULL)"""
+    )
+    fun observeParentTitles(): Flow<List<ParentTitle>>
+
+    /** A subtopic always sits in its parent's system. */
+    @Query("UPDATE topics SET system_id = :systemId WHERE parent_id = :parentId")
+    suspend fun setChildrenSystem(parentId: String, systemId: String?)
+
     @Query(
         """SELECT COUNT(CASE WHEN archived_at IS NULL THEN 1 END) AS active,
         COUNT(archived_at) AS archived FROM topics WHERE system_id = :systemId"""
@@ -99,8 +110,8 @@ interface ReviewDao {
     @Query("DELETE FROM reviews WHERE id = :id")
     suspend fun deleteById(id: String): Int
 
-    @Query("SELECT EXISTS(SELECT 1 FROM reviews WHERE id = :id)")
-    suspend fun exists(id: String): Boolean
+    @Query("SELECT * FROM reviews WHERE id = :id")
+    suspend fun getById(id: String): ReviewEntity?
 
     @Query("SELECT * FROM reviews WHERE topic_id = :topicId ORDER BY done_at DESC")
     fun observeForTopic(topicId: String): Flow<List<ReviewEntity>>

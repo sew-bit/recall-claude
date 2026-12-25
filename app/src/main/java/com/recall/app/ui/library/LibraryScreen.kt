@@ -2,6 +2,7 @@ package com.recall.app.ui.library
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,22 +10,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,37 +39,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.recall.app.data.SystemEntity
 import com.recall.app.ui.components.DeleteBlockedDialog
 import com.recall.app.ui.components.DeleteConfirmDialog
-import com.recall.app.ui.components.RungPill
-import com.recall.app.ui.components.SectionBand
-import com.recall.app.ui.components.shortDate
-import com.recall.app.ui.theme.RecallColors
-import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     onOpenArchived: () -> Unit,
     onOpenDetail: (topicId: String) -> Unit,
-    onSystemFilter: (systemId: String?) -> Unit
+    onAdd: (systemId: String?) -> Unit,
+    /** Reports the selected system chip, so Quick add files into it. */
+    onSystemFilter: (systemId: String?) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
+    LaunchedEffect(state.loading, state.filter) {
+        if (!state.loading) onSystemFilter((state.filter as? LibraryFilter.BySystem)?.systemId)
+    }
     // Held locally so typing never waits on the database flow.
     var query by rememberSaveable { mutableStateOf("") }
     val form by viewModel.form.collectAsState()
     var systemToDelete by remember { mutableStateOf<SystemEntity?>(null) }
-
-    // The top bar's add button preselects the system being viewed.
-    val filteredSystem = (state.filter as? LibraryFilter.BySystem)?.systemId
-    LaunchedEffect(filteredSystem) { onSystemFilter(filteredSystem) }
 
     systemToDelete?.let { system ->
         DeleteConfirmDialog(
@@ -104,64 +99,76 @@ fun LibraryScreen(
         return
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        SearchBar(
-            query = query,
-            onQueryChange = {
-                query = it
-                viewModel.setQuery(it)
-            }
-        )
-        val searching = query.isNotBlank()
-        // Search covers everything, so the chips are hidden rather than seeming to apply.
-        if (!searching) FilterChips(state, viewModel::setFilter)
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-        LazyColumn(Modifier.fillMaxSize()) {
-            if (state.loading) return@LazyColumn
-            if (searching) {
-                if (state.results.isEmpty() && state.query == query) {
-                    item(key = "empty") { Note("No matches") }
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            SearchBar(
+                query = query,
+                onQueryChange = {
+                    query = it
+                    viewModel.setQuery(it)
                 }
-                items(state.results, key = { it.id }) { Entry(it, showSystem = true) }
-                return@LazyColumn
-            }
+            )
+            val searching = query.isNotBlank()
+            // Search covers everything, so the chips are hidden rather than seeming to apply.
+            if (!searching) FilterChips(state, viewModel::setFilter)
 
-            val filter = state.filter
-            if (state.groups.isEmpty()) {
-                item(key = "empty") {
-                    Note(if (filter == LibraryFilter.Drafts) "No drafts" else "No topics here")
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 88.dp) // keeps rows clear of the add button
+            ) {
+                if (state.loading) return@LazyColumn
+                if (searching) {
+                    if (state.results.isEmpty() && state.query == query) {
+                        item(key = "empty") { Note("No matches") }
+                    }
+                    items(state.results, key = { it.id }) { Entry(it, showSystem = true) }
+                    return@LazyColumn
                 }
-                // Only an empty system can be deleted, so this is where the action lives.
-                if (filter is LibraryFilter.BySystem) {
-                    item(key = "delete-system") {
-                        TextButton(
-                            onClick = {
-                                systemToDelete =
-                                    state.systems.firstOrNull { it.id == filter.systemId }
-                            },
-                            modifier = Modifier.padding(start = 4.dp)
-                        ) { Text("Delete system") }
+
+                val filter = state.filter
+                if (state.groups.isEmpty()) {
+                    item(key = "empty") {
+                        Note(if (filter == LibraryFilter.Drafts) "No drafts" else "No topics here")
+                    }
+                    // Only an empty system can be deleted, so this is where the action lives.
+                    if (filter is LibraryFilter.BySystem) {
+                        item(key = "delete-system") {
+                            TextButton(
+                                onClick = {
+                                    systemToDelete =
+                                        state.systems.firstOrNull { it.id == filter.systemId }
+                                },
+                                modifier = Modifier.padding(start = 4.dp)
+                            ) { Text("Delete system") }
+                        }
                     }
                 }
-            }
-            state.groups.forEach { group ->
-                item(key = "system-${group.systemId}") {
-                    SectionBand(group.name, group.rows.size)
+                state.groups.forEach { group ->
+                    if (filter !is LibraryFilter.BySystem) {
+                        item(key = "system-${group.systemId}") { GroupHeader(group.name) }
+                    }
+                    items(group.rows, key = { it.id }) { Entry(it, showSystem = false) }
                 }
-                items(group.rows, key = { it.id }) { Entry(it, showSystem = false) }
+                item(key = "entry-archived") {
+                    Text(
+                        text = "Archived (${state.archived.size})",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenArchived)
+                            .padding(16.dp),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
             }
-            item(key = "entry-archived") {
-                Text(
-                    text = "Archived (${state.archived.size})",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenArchived)
-                        .padding(horizontal = 14.dp, vertical = 16.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        }
+
+        FloatingActionButton(
+            onClick = { onAdd((state.filter as? LibraryFilter.BySystem)?.systemId) },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+        ) {
+            Icon(Icons.Outlined.Add, contentDescription = "Add topic")
         }
     }
 }
@@ -175,25 +182,19 @@ private fun FilterChips(state: LibraryUiState, onSelect: (LibraryFilter) -> Unit
         add(LibraryFilter.Drafts to "Drafts")
     }
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(chips, key = { it.first.key }) { (filter, label) ->
             FilterChip(
                 selected = state.filter == filter,
                 onClick = { onSelect(filter) },
-                label = { Text(label) },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                )
+                label = { Text(label) }
             )
         }
     }
 }
 
-/** Compact search box on the elevated surface with a hairline border. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchBar(query: String, onQueryChange: (String) -> Unit) {
     OutlinedTextField(
@@ -201,9 +202,8 @@ private fun SearchBar(query: String, onQueryChange: (String) -> Unit) {
         onValueChange = onQueryChange,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         singleLine = true,
-        shape = RoundedCornerShape(8.dp),
         placeholder = { Text("Search") },
         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
         trailingIcon = if (query.isEmpty()) {
@@ -214,14 +214,19 @@ private fun SearchBar(query: String, onQueryChange: (String) -> Unit) {
                     Icon(Icons.Outlined.Clear, contentDescription = "Clear search")
                 }
             }
-        },
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-            focusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-            cursorColor = MaterialTheme.colorScheme.primary
-        )
+        }
+    )
+}
+
+@Composable
+private fun GroupHeader(name: String) {
+    Text(
+        text = name,
+        modifier = Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
+            .semantics { heading() },
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 
@@ -235,62 +240,61 @@ private fun TopicRow(
     // Search and Archived are not grouped, so the system is named on the row instead.
     val detail = listOfNotNull(
         if (showSystem) topic.systemName ?: LibraryIndex.UNTAGGED else null,
+        topic.parentTitle?.let { "in $it" },
         if (topic.draft) "Draft" else null,
         if (topic.archived) "Archived" else null
     ).joinToString(" · ")
-    val due = topic.nextDue?.takeIf { !topic.archived }?.let { LocalDate.parse(it) }
-    val daysOverdue = due?.let { ChronoUnit.DAYS.between(it, LocalDate.now()) } ?: 0L
 
     Column {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .clickable(onClick = onClick)
-                .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(
+                        onClickLabel = if (topic.nested) "Open subtopic" else null,
+                        onClick = onClick
+                    )
+                    .heightIn(min = 56.dp)
+                    .padding(
+                        start = if (topic.nested) 40.dp else 16.dp,
+                        end = 16.dp, top = 8.dp, bottom = 8.dp
+                    ),
+                verticalArrangement = Arrangement.Center
+            ) {
                 Text(
                     text = topic.title,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                    style = MaterialTheme.typography.bodyLarge
                 )
                 if (detail.isNotEmpty()) {
                     Text(
                         text = detail,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
             when {
-                !topic.draft -> Column(horizontalAlignment = Alignment.End) {
-                    RungPill("R${topic.rung}")
-                    if (due != null) {
-                        Text(
-                            text = if (daysOverdue > 0) "Overdue ${daysOverdue}d"
-                            else if (daysOverdue == 0L) "Due today"
-                            else shortDate(due),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = if (daysOverdue > 0) RecallColors.Overdue
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                !topic.draft -> Text(
+                    text = "R${topic.rung}",
+                    modifier = Modifier.padding(end = 16.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 !topic.archived -> TextButton(
                     onClick = onStart,
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
+                        .padding(end = 8.dp)
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .semantics { contentDescription = "Start Day 0 for ${topic.title}" }
                 ) { Text("Start Day 0") }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        HorizontalDivider()
     }
 }
 

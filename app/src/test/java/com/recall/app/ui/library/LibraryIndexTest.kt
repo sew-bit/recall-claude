@@ -66,6 +66,23 @@ class LibraryIndexTest {
     }
 
     @Test
+    fun subtopicsSitUnderTheirParentAndNameItWhenApart() {
+        val family = listOf(
+            topic("Valves"),
+            topic("Aortic stenosis", draft = true).copy(parentId = "Valves"),
+            topic("Zebra")
+        )
+
+        val all = LibraryIndex.groups(LibraryFilter.All, systems, family).single().rows
+        assertEquals(listOf("Valves", "Aortic stenosis", "Zebra"), all.map { it.title })
+        assertEquals(listOf(false, true, false), all.map { it.nested })
+
+        val drafts = LibraryIndex.groups(LibraryFilter.Drafts, systems, family).single().rows
+        assertEquals(listOf("Aortic stenosis"), drafts.map { it.title })
+        assertEquals("Valves", drafts.single().parentTitle)
+    }
+
+    @Test
     fun searchCoversArchivedAndDraftsAndIgnoresCase() {
         assertEquals(
             listOf("Old murmur", "Older gout"),

@@ -58,8 +58,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    // The app imports Icons.Outlined.*; declared so it never depends on material3 bringing it in.
-    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
@@ -79,4 +77,8 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     testImplementation("junit:junit:4.13.2")
+    // Android's unit-test jar only stubs org.json; the backup tests need the real one.
+    testImplementation("org.json:json:20240303")
+    // A real SQLite, to run the migration statements.
+    testImplementation("org.xerial:sqlite-jdbc:3.45.3.0")
 }

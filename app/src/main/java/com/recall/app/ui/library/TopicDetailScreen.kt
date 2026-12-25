@@ -1,18 +1,20 @@
 package com.recall.app.ui.library
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Button
@@ -23,8 +25,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -37,24 +40,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.recall.app.scheduler.Ladder
 import com.recall.app.scheduler.ReviewAction
 import com.recall.app.scheduler.Snooze
 import com.recall.app.ui.components.DeleteConfirmDialog
-import com.recall.app.ui.components.LedgerCard
-import com.recall.app.ui.components.SectionLabel
 import com.recall.app.ui.components.UndoSnackbar
-import com.recall.app.ui.components.rungWithInterval
 import com.recall.app.ui.components.shortDate
 import com.recall.app.ui.theme.RecallColors
 import com.recall.app.ui.theme.sheetBorder
@@ -63,6 +63,7 @@ import com.recall.app.ui.theme.sheetBorder
 fun TopicDetailScreen(
     viewModel: TopicDetailViewModel,
     onEdit: (topicId: String) -> Unit,
+    onOpen: (topicId: String) -> Unit,
     onGone: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -95,7 +96,7 @@ fun TopicDetailScreen(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val current = state
             if (current is DetailUiState.Content) {
-                DetailContent(current, busy, viewModel, onEdit)
+                DetailContent(current, busy, viewModel, onEdit, onOpen)
             }
         }
         UndoSnackbar(
@@ -112,9 +113,11 @@ private fun DetailContent(
     content: DetailUiState.Content,
     busy: Boolean,
     viewModel: TopicDetailViewModel,
-    onEdit: (String) -> Unit
+    onEdit: (String) -> Unit,
+    onOpen: (String) -> Unit
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var newSubtopic by rememberSaveable { mutableStateOf("") }
 
     if (confirmDelete) {
         DeleteConfirmDialog(
@@ -123,35 +126,28 @@ private fun DetailContent(
                 confirmDelete = false
                 viewModel.delete()
             },
-            onDismiss = { confirmDelete = false }
+            onDismiss = { confirmDelete = false },
+            consequence = content.subtopics.size.takeIf { it > 0 }?.let {
+                "Its $it subtopic(s) will be kept as separate topics."
+            }
         )
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item(key = "title") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = content.title,
-                        modifier = Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    )
-                    Text(
-                        text = content.systemName ?: LibraryIndex.UNTAGGED,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = content.title,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.headlineSmall
+                )
                 OverflowMenu(
                     content = content,
                     busy = busy,
@@ -162,20 +158,42 @@ private fun DetailContent(
             }
         }
 
-        item(key = "facts") { Facts(content) }
+        item(key = "facts") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                content.parentId?.let { parentId ->
+                    TextButton(onClick = { onOpen(parentId) }) {
+                        Text("Subtopic of ${content.parentTitle}")
+                    }
+                }
+                Text(
+                    text = content.systemName ?: LibraryIndex.UNTAGGED,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (content.draft) {
+                    Text("Draft · not scheduled")
+                } else {
+                    Text("R${content.rung} · Lapses ${content.lapses}")
+                    content.nextDue?.let { due ->
+                        Text("Next due ${shortDate(due)}")
+                    }
+                    if (!content.archived && content.daysOverdue > 0) {
+                        Text("Overdue ${content.daysOverdue}d", color = RecallColors.Overdue)
+                    } else if (!content.archived && content.daysOverdue == 0L) {
+                        Text("Due today")
+                    }
+                }
+                if (content.archived) Text("Archived")
+            }
+        }
 
         if (content.archived) {
             item(key = "unarchive") {
-                OutlinedButton(
-                    onClick = viewModel::unarchive,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Unarchive") }
+                OutlinedButton(onClick = viewModel::unarchive) { Text("Unarchive") }
             }
         } else if (content.draft) {
             item(key = "start") {
                 Button(
                     onClick = viewModel::startDay0,
-                    shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) { Text("Start Day 0") }
             }
@@ -185,127 +203,107 @@ private fun DetailContent(
                     OutlinedButton(
                         onClick = { viewModel.lapse(content.title) },
                         enabled = !busy,
-                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) { Text("Lapse") }
                     OutlinedButton(
                         onClick = { viewModel.pass(content.title) },
                         enabled = !busy,
-                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) { Text("Pass") }
                 }
             }
         }
 
-        item(key = "history") { History(content.history) }
-    }
-}
-
-/** Rung · Next due · Lapses in one hairline box. A Draft has neither rung nor date. */
-@Composable
-private fun Facts(content: DetailUiState.Content) {
-    val overdue = !content.archived && !content.draft && content.daysOverdue > 0
-    val due = when {
-        content.archived -> "Archived"
-        content.draft -> "Draft"
-        overdue -> "Overdue ${content.daysOverdue}d"
-        content.canReview -> "Due today"
-        else -> content.nextDue?.let(::shortDate) ?: "—"
-    }
-    LedgerCard(color = MaterialTheme.colorScheme.background) {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            Fact("Rung", if (content.draft) "—" else rungWithInterval(content.rung))
-            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Fact(
-                "Next due",
-                due,
-                if (overdue) RecallColors.Overdue else MaterialTheme.colorScheme.onSurface
-            )
-            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Fact("Lapses", "${content.lapses}")
-        }
-    }
-}
-
-@Composable
-private fun RowScope.Fact(
-    label: String,
-    value: String,
-    color: Color = MaterialTheme.colorScheme.onSurface
-) {
-    Column(
-        Modifier
-            .weight(1f)
-            .padding(10.dp)
-            .semantics(mergeDescendants = true) {}
-    ) {
-        SectionLabel(label)
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            fontFamily = FontFamily.Monospace,
-            color = color
-        )
-    }
-}
-
-@Composable
-private fun History(history: List<HistoryRow>) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SectionLabel("History (${history.size})")
-        if (history.isEmpty()) {
-            Text(
-                text = "No reviews yet",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            LedgerCard(color = MaterialTheme.colorScheme.background) {
-                history.forEachIndexed { index, row ->
-                    if (index > 0) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        // One level only: a subtopic has no subtopics of its own.
+        if (content.parentId == null) {
+            item(key = "subtopics-title") {
+                Column {
+                    HorizontalDivider()
+                    Text(
+                        text = "Subtopics (${content.subtopics.size})",
+                        modifier = Modifier.padding(top = 12.dp).semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+            }
+            items(content.subtopics, key = { it.id }) { child ->
+                SubtopicLine(
+                    child = child,
+                    onOpen = { onOpen(child.id) },
+                    onStart = { viewModel.startSubtopic(child.id) }
+                )
+            }
+            if (!content.archived) {
+                item(key = "add-subtopic") {
+                    val add = {
+                        viewModel.addSubtopic(newSubtopic)
+                        newSubtopic = ""
                     }
-                    HistoryLine(row)
+                    OutlinedTextField(
+                        value = newSubtopic,
+                        onValueChange = { newSubtopic = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Add subtopic (Draft)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { add() })
+                    )
                 }
             }
         }
+
+        item(key = "history-title") {
+            Column {
+                HorizontalDivider()
+                Text(
+                    text = "History (${content.history.size})",
+                    modifier = Modifier.padding(top = 12.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        }
+        items(content.history) { row ->
+            val action = when (row.action) {
+                ReviewAction.DONE -> "Pass"
+                ReviewAction.RESET -> "Lapse"
+            }
+            Text(
+                listOfNotNull(shortDate(row.date), row.rung?.let { "R$it" }, action)
+                    .joinToString(" · ")
+            )
+        }
     }
 }
 
 @Composable
-private fun HistoryLine(row: HistoryRow) {
-    val action = when (row.action) {
-        ReviewAction.DONE -> "Pass"
-        ReviewAction.RESET -> "Lapse"
-    }
-    val change = row.rung?.let { from ->
-        val to = when (row.action) {
-            ReviewAction.DONE -> Ladder.advance(from)
-            ReviewAction.RESET -> Ladder.MIN_RUNG
-        }
-        "R$from → R$to"
-    } ?: ""
+private fun SubtopicLine(child: SubtopicRow, onOpen: () -> Unit, onStart: () -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 9.dp)
-            .semantics(mergeDescendants = true) {},
-        horizontalArrangement = Arrangement.SpaceBetween
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = shortDate(row.date),
-            style = MaterialTheme.typography.labelMedium,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            text = child.title,
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClickLabel = "Open subtopic", onClick = onOpen)
+                .padding(vertical = 12.dp),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyLarge
         )
-        Text(text = action, style = MaterialTheme.typography.labelMedium)
-        Text(
-            text = change,
-            style = MaterialTheme.typography.labelMedium,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        when {
+            child.archived -> Text("Archived", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            child.draft -> TextButton(
+                onClick = onStart,
+                modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics { contentDescription = "Start Day 0 for ${child.title}" }
+            ) { Text("Start Day 0") }
+            else -> Text("R${child.rung}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -336,7 +334,7 @@ private fun OverflowMenu(
 
     Box {
         IconButton(onClick = { open = true }) {
-            Icon(Icons.Outlined.MoreVert, contentDescription = "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Outlined.MoreVert, contentDescription = "More options")
         }
         DropdownMenu(
             expanded = open,

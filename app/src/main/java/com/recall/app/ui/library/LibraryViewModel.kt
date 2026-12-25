@@ -44,6 +44,8 @@ data class TopicFormState(
     val systems: List<SystemEntity> = emptyList(),
     /** True while the topic being added or edited has not had its Day 0. */
     val canStart: Boolean = false,
+    /** Set when editing a subtopic; its system follows the parent. */
+    val parentTitle: String? = null,
     val loaded: Boolean = false,
     val error: InvalidReason? = null,
     val deleteBlocked: DeleteResult.Blocked? = null,
@@ -155,14 +157,16 @@ class LibraryViewModel(
                 formState.update { it.copy(finished = true) }
                 return@launch
             }
+            val parentTitle = existing?.parentId?.let { repository.getTopic(it)?.title }
             val draft = if (existing != null) {
-                TopicDraft(existing.title, existing.systemId)
+                TopicDraft(existing.title, existing.systemId, existing.parentId)
             } else {
                 TopicDraft("", savedState.get<String>(Args.SYSTEM_ID))
             }
             formState.update {
                 it.copy(
                     draft = draft,
+                    parentTitle = parentTitle,
                     canStart = existing == null || (existing.isDraft && existing.archivedAt == null),
                     loaded = true
                 )

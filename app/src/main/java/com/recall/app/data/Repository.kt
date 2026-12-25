@@ -7,6 +7,7 @@ import com.recall.app.scheduler.Schedule
 import com.recall.app.scheduler.Scheduler
 import com.recall.app.scheduler.Snooze
 import java.time.Clock
+import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -15,14 +16,20 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 
-data class TopicDraft(val title: String, val systemId: String?)
+/** [parentId] is only read when the topic is created; it cannot be changed afterwards. */
+data class TopicDraft(val title: String, val systemId: String?, val parentId: String? = null)
 
 sealed interface SaveResult {
     data class Saved(val id: String) : SaveResult
     data class Invalid(val reason: InvalidReason) : SaveResult
 }
 
-enum class InvalidReason { BLANK_TITLE, BLANK_NAME, DUPLICATE_NAME, UNKNOWN_SYSTEM }
+enum class InvalidReason { BLANK_TITLE, BLANK_NAME, DUPLICATE_NAME, UNKNOWN_SYSTEM, BAD_PARENT }
+
+sealed interface QuickAddResult {
+    data class Added(val ids: List<String>) : QuickAddResult
+    data class Invalid(val reason: InvalidReason) : QuickAddResult
+}
 
 sealed interface DeleteResult {
     data object Deleted : DeleteResult
@@ -69,7 +76,9 @@ data class TodaySnapshot(
     val systems: List<SystemEntity>,
     val topics: List<TopicEntity>,
     val reviews: List<ReviewEntity>,
-    val hasDrafts: Boolean
+    val hasDrafts: Boolean,
+    /** Parent id to title, for the subtopics among [topics]. */
+    val parentTitles: Map<String, String> = emptyMap()
 )
 
 data class LibrarySnapshot(
@@ -81,7 +90,11 @@ data class LibrarySnapshot(
 data class TopicDetail(
     val topic: TopicEntity,
     val systemName: String?,
-    val reviews: List<ReviewEntity>
+    val reviews: List<ReviewEntity>,
+    /** Set when [topic] is a subtopic. */
+    val parent: TopicEntity? = null,
+    /** Oldest first. Empty when [topic] is itself a subtopic. */
+    val subtopics: List<TopicEntity> = emptyList()
 )
 
 data class DigestCounts(val dueToday: Int, val overdue: Int)
@@ -120,15 +133,30 @@ data class StatsData(
     val resetRatePercent: List<Int?>
 )
 
+/** Runs a block atomically: a Room transaction in the app, a stand-in in unit tests. */
+internal interface Transactor {
+    suspend fun <R> run(block: suspend () -> R): R
+}
+
 /** Sole database writer (apart from the creation-time seed in AppDatabase). */
-class Repository(
-    private val db: AppDatabase,
-    private val clock: () -> Clock = { Clock.systemDefaultZone() }
+class Repository internal constructor(
+    private val systems: SystemDao,
+    private val topics: TopicDao,
+    private val reviews: ReviewDao,
+    private val dailyStats: DailyStatDao,
+    private val transactor: Transactor,
+    private val clock: () -> Clock
 ) {
-    private val systems = db.systemDao()
-    private val topics = db.topicDao()
-    private val reviews = db.reviewDao()
-    private val dailyStats = db.dailyStatDao()
+    constructor(db: AppDatabase, clock: () -> Clock = { Clock.systemDefaultZone() }) : this(
+        db.systemDao(),
+        db.topicDao(),
+        db.reviewDao(),
+        db.dailyStatDao(),
+        object : Transactor {
+            override suspend fun <R> run(block: suspend () -> R): R = db.withTransaction(block)
+        },
+        clock
+    )
 
     // Reads
 
@@ -137,9 +165,13 @@ class Repository(
             systems.observeAll(),
             topics.observeScheduled(),
             reviews.observeAll(),
-            topics.observeDraftCount()
-        ) { allSystems, scheduled, allReviews, drafts ->
-            TodaySnapshot(allSystems, scheduled, allReviews, drafts > 0)
+            topics.observeDraftCount(),
+            topics.observeParentTitles()
+        ) { allSystems, scheduled, allReviews, drafts, parents ->
+            TodaySnapshot(
+                allSystems, scheduled, allReviews, drafts > 0,
+                parents.associate { it.id to it.title }
+            )
         }.distinctUntilChanged()
 
     fun observeSystems(): Flow<List<SystemEntity>> = systems.observeAll()
@@ -153,11 +185,18 @@ class Repository(
     fun observeDetail(topicId: String): Flow<TopicDetail?> =
         combine(
             systems.observeAll(),
-            topics.observeById(topicId),
+            topics.observeAll(),
             reviews.observeForTopic(topicId)
-        ) { allSystems, topic, rows ->
-            topic?.let {
-                TopicDetail(it, allSystems.firstOrNull { s -> s.id == it.systemId }?.name, rows)
+        ) { allSystems, allTopics, rows ->
+            allTopics.firstOrNull { it.id == topicId }?.let { topic ->
+                TopicDetail(
+                    topic = topic,
+                    systemName = allSystems.firstOrNull { it.id == topic.systemId }?.name,
+                    reviews = rows,
+                    parent = topic.parentId?.let { id -> allTopics.firstOrNull { it.id == id } },
+                    subtopics = allTopics.filter { it.parentId == topicId }
+                        .sortedBy { it.createdAt }
+                )
             }
         }.distinctUntilChanged()
 
@@ -179,7 +218,7 @@ class Repository(
 
     // Writes
 
-    suspend fun createSystem(name: String): SaveResult = db.withTransaction {
+    suspend fun createSystem(name: String): SaveResult = transaction {
         val clean = name.trim()
         when {
             clean.isEmpty() -> SaveResult.Invalid(InvalidReason.BLANK_NAME)
@@ -192,7 +231,7 @@ class Repository(
         }
     }
 
-    suspend fun deleteSystem(id: String): DeleteResult = db.withTransaction {
+    suspend fun deleteSystem(id: String): DeleteResult = transaction {
         val refs = topics.countBySystem(id)
         when {
             refs.active + refs.archived > 0 -> DeleteResult.Blocked(refs.active, refs.archived)
@@ -201,41 +240,65 @@ class Repository(
         }
     }
 
-    /** Saves a Draft, or with [startDay0] a topic already on R1. */
+    /**
+     * Saves a Draft, or with [startDay0] a topic already on R1. With a [TopicDraft.parentId]
+     * it is a subtopic: the parent must be an unarchived top-level topic, and its system wins.
+     */
     suspend fun createTopic(draft: TopicDraft, startDay0: Boolean = false): SaveResult =
-        db.withTransaction {
+        transaction {
             val today = today()
             ensureDay(today)
-            when (val checked = validate(draft)) {
+            var requested = draft
+            if (draft.parentId != null) {
+                val parent = topics.getById(draft.parentId)
+                if (parent == null || parent.parentId != null || parent.archivedAt != null) {
+                    return@transaction SaveResult.Invalid(InvalidReason.BAD_PARENT)
+                }
+                requested = draft.copy(systemId = parent.systemId)
+            }
+            when (val checked = validate(requested)) {
                 is Checked.Bad -> SaveResult.Invalid(checked.reason)
                 is Checked.Ok -> {
-                    val id = newId()
-                    topics.insert(
-                        TopicEntity(
-                            id = id,
-                            title = checked.draft.title,
-                            systemId = checked.draft.systemId,
-                            note = null,
-                            rung = Ladder.MIN_RUNG,
-                            nextDue = null,
-                            activatedOn = null,
-                            archivedAt = null,
-                            createdAt = clock().millis()
-                        )
-                    )
+                    val id = insertDraft(checked.draft, clock().millis())
                     if (startDay0) activate(id, today)
                     SaveResult.Saved(id)
                 }
             }
         }
 
+    /**
+     * Quick Topic: one Draft per non-blank line, all or nothing. It never starts Day 0.
+     * The lines keep their typed order through createdAt.
+     */
+    suspend fun createQuickTopics(entries: List<String>, systemId: String? = null): QuickAddResult =
+        transaction {
+            ensureDay(today())
+            val titles = entries.flatMap { it.split(LINE_BREAKS) }
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            if (titles.isEmpty()) {
+                return@transaction QuickAddResult.Invalid(InvalidReason.BLANK_TITLE)
+            }
+            if (systemId != null && systems.getAll().none { it.id == systemId }) {
+                return@transaction QuickAddResult.Invalid(InvalidReason.UNKNOWN_SYSTEM)
+            }
+            val now = clock().millis()
+            QuickAddResult.Added(
+                titles.mapIndexed { index, title ->
+                    insertDraft(TopicDraft(title, systemId), now + index)
+                }
+            )
+        }
+
     /** Throws IllegalStateException if [id] does not exist: SaveResult has no NotFound case. */
     suspend fun updateTopic(id: String, draft: TopicDraft, startDay0: Boolean = false): SaveResult =
-        db.withTransaction {
+        transaction {
             val today = today()
             ensureDay(today)
             val existing = checkNotNull(topics.getById(id)) { "No topic with id $id" }
-            when (val checked = validate(draft)) {
+            val requested =
+                if (existing.parentId != null) draft.copy(systemId = existing.systemId) else draft
+            when (val checked = validate(requested)) {
                 is Checked.Bad -> SaveResult.Invalid(checked.reason)
                 is Checked.Ok -> {
                     topics.update(
@@ -244,6 +307,7 @@ class Repository(
                             systemId = checked.draft.systemId
                         )
                     )
+                    topics.setChildrenSystem(id, checked.draft.systemId)
                     if (startDay0) activate(id, today)
                     SaveResult.Saved(id)
                 }
@@ -251,13 +315,13 @@ class Repository(
         }
 
     /** Day 0: R1, first due tomorrow. False if the topic is not an unarchived Draft. */
-    suspend fun startDay0(id: String): Boolean = db.withTransaction {
+    suspend fun startDay0(id: String): Boolean = transaction {
         val today = today()
         ensureDay(today)
         activate(id, today)
     }
 
-    suspend fun deleteTopic(id: String): DeleteResult = db.withTransaction {
+    suspend fun deleteTopic(id: String): DeleteResult = transaction {
         val today = today()
         ensureDay(today)
         if (topics.deleteById(id) == 0) {
@@ -268,12 +332,12 @@ class Repository(
         }
     }
 
-    suspend fun markDone(id: String): ActionResult = db.withTransaction {
+    suspend fun markDone(id: String): ActionResult = transaction {
         val now = clock()
         val today = LocalDate.now(now)
         ensureDay(today)
-        val topic = topics.getById(id) ?: return@withTransaction ActionResult.NotFound
-        if (!isEligible(topic, today)) return@withTransaction ActionResult.NotEligible
+        val topic = topics.getById(id) ?: return@transaction ActionResult.NotFound
+        if (!isEligible(topic, today)) return@transaction ActionResult.NotEligible
 
         val before = topic.schedule()
         val after = Scheduler.done(before, today)
@@ -284,12 +348,12 @@ class Repository(
     }
 
     /** Only a due topic can lapse, which also rejects a second Lapse. */
-    suspend fun reset(id: String): ActionResult = db.withTransaction {
+    suspend fun reset(id: String): ActionResult = transaction {
         val now = clock()
         val today = LocalDate.now(now)
         ensureDay(today)
-        val topic = topics.getById(id) ?: return@withTransaction ActionResult.NotFound
-        if (!isEligible(topic, today)) return@withTransaction ActionResult.NotEligible
+        val topic = topics.getById(id) ?: return@transaction ActionResult.NotFound
+        if (!isEligible(topic, today)) return@transaction ActionResult.NotEligible
 
         val before = topic.schedule()
         val after = Scheduler.reset(today)
@@ -299,11 +363,11 @@ class Repository(
         ActionResult.Success(UndoToken.Reset(id, reviewId, before, after))
     }
 
-    suspend fun snooze(id: String, by: Snooze): ActionResult = db.withTransaction {
+    suspend fun snooze(id: String, by: Snooze): ActionResult = transaction {
         val today = today()
         ensureDay(today)
-        val topic = topics.getById(id) ?: return@withTransaction ActionResult.NotFound
-        if (!isEligible(topic, today)) return@withTransaction ActionResult.NotEligible
+        val topic = topics.getById(id) ?: return@transaction ActionResult.NotFound
+        if (!isEligible(topic, today)) return@transaction ActionResult.NotEligible
 
         val before = topic.schedule()
         val after = Scheduler.snooze(before, by, today)
@@ -311,10 +375,10 @@ class Repository(
         ActionResult.Success(UndoToken.Snoozed(id, before, after))
     }
 
-    suspend fun archive(id: String): ActionResult = db.withTransaction {
+    suspend fun archive(id: String): ActionResult = transaction {
         ensureDay(today())
-        val topic = topics.getById(id) ?: return@withTransaction ActionResult.NotFound
-        if (topic.archivedAt != null) return@withTransaction ActionResult.NotEligible
+        val topic = topics.getById(id) ?: return@transaction ActionResult.NotFound
+        if (topic.archivedAt != null) return@transaction ActionResult.NotEligible
 
         val archivedAt = clock().millis()
         topics.setArchivedAt(id, archivedAt)
@@ -322,17 +386,17 @@ class Repository(
     }
 
     suspend fun unarchive(id: String) {
-        db.withTransaction {
+        transaction {
             ensureDay(today())
             topics.setArchivedAt(id, null)
         }
     }
 
     /** The 5 s window is owned by the ViewModel; this only rejects stale tokens. */
-    suspend fun undo(token: UndoToken): UndoResult = db.withTransaction {
+    suspend fun undo(token: UndoToken): UndoResult = transaction {
         val today = today()
         ensureDay(today)
-        val topic = topics.getById(token.topicId) ?: return@withTransaction UndoResult.STALE
+        val topic = topics.getById(token.topicId) ?: return@transaction UndoResult.STALE
         val result = when (token) {
             is UndoToken.Done ->
                 undoReview(topic, token.reviewId, token.before, token.after)
@@ -359,13 +423,35 @@ class Repository(
 
     /** Call on every resume. Creates today's daily_stats row and refreshes its counts. */
     suspend fun openDay(today: LocalDate) {
-        db.withTransaction {
+        transaction {
             ensureDay(today)
             reconcile(today)
         }
     }
 
+    private suspend fun <R> transaction(block: suspend () -> R): R = transactor.run(block)
+
     // Helpers. Call only inside a transaction.
+
+    /** The one place a topic row is created: always a Draft. */
+    private suspend fun insertDraft(draft: TopicDraft, createdAt: Long): String {
+        val id = newId()
+        topics.insert(
+            TopicEntity(
+                id = id,
+                title = draft.title,
+                systemId = draft.systemId,
+                note = null,
+                rung = Ladder.MIN_RUNG,
+                nextDue = null,
+                activatedOn = null,
+                archivedAt = null,
+                createdAt = createdAt,
+                parentId = draft.parentId
+            )
+        )
+        return id
+    }
 
     private fun today(): LocalDate = LocalDate.now(clock())
 
@@ -469,10 +555,33 @@ class Repository(
         before: Schedule,
         after: Schedule
     ): UndoResult {
-        if (topic.schedule() != after || !reviews.exists(reviewId)) return UndoResult.STALE
+        if (topic.schedule() != after) return UndoResult.STALE
+        val review = reviews.getById(reviewId) ?: return UndoResult.STALE
         reviews.deleteById(reviewId)
         save(topic.id, before)
+        val today = today()
+        val reviewedOn = Scheduler.localDate(Instant.ofEpochMilli(review.doneAt), clock().zone)
+        if (reviewedOn < today) reopen(reviewedOn, today, stillActive = topic.archivedAt == null)
         return UndoResult.RESTORED
+    }
+
+    /**
+     * Undo after midnight: the day of the review was already closed with the topic counted
+     * as handled, so its row (and today's overdue carry-over) is corrected too.
+     */
+    private suspend fun reopen(reviewedOn: LocalDate, today: LocalDate, stillActive: Boolean) {
+        dailyStats.get(reviewedOn.toString())?.let { row ->
+            dailyStats.upsert(
+                row.copy(
+                    done = doneCount(reviewedOn),
+                    overdueEnd = row.overdueEnd + if (stillActive) 1 else 0
+                )
+            )
+        }
+        dailyStats.get(today.toString())?.let { row ->
+            val overdue = scheduledItems().count { Scheduler.isSchedulable(it) && it.nextDue < today }
+            dailyStats.upsert(row.copy(overdueEnd = overdue))
+        }
     }
 
     private suspend fun save(id: String, schedule: Schedule) {

@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.recall.app.data.ActionResult
 import com.recall.app.data.Repository
 import com.recall.app.data.TopicDetail
+import com.recall.app.data.TopicDraft
 import com.recall.app.scheduler.ReviewAction
 import com.recall.app.scheduler.Scheduler
 import com.recall.app.scheduler.Snooze
@@ -33,6 +34,14 @@ import kotlinx.coroutines.launch
 
 data class HistoryRow(val date: LocalDate, val rung: Int?, val action: ReviewAction)
 
+data class SubtopicRow(
+    val id: String,
+    val title: String,
+    val rung: Int,
+    val draft: Boolean,
+    val archived: Boolean
+)
+
 sealed interface DetailUiState {
     data object Loading : DetailUiState
     data object Gone : DetailUiState
@@ -48,7 +57,9 @@ sealed interface DetailUiState {
         val lapses: Int,
         val history: List<HistoryRow>,
         val canReview: Boolean,
-        val note: String? = null
+        val parentId: String? = null, // set when this is a subtopic
+        val parentTitle: String? = null,
+        val subtopics: List<SubtopicRow> = emptyList()
     ) : DetailUiState
 }
 
@@ -97,6 +108,18 @@ class TopicDetailViewModel(
     fun startDay0() {
         clearUndo()
         viewModelScope.launch { repository.startDay0(topicId) }
+    }
+
+    /** Adds a Draft under this topic. */
+    fun addSubtopic(title: String) {
+        if (title.isBlank()) return
+        viewModelScope.launch {
+            repository.createTopic(TopicDraft(title, systemId = null, parentId = topicId))
+        }
+    }
+
+    fun startSubtopic(id: String) {
+        viewModelScope.launch { repository.startDay0(id) }
     }
 
     fun unarchive() {
@@ -160,7 +183,12 @@ class TopicDetailViewModel(
                     action = it.action
                 )
             },
-            canReview = item != null && Scheduler.isSchedulable(item) && !item.nextDue.isAfter(date)
+            canReview = item != null && Scheduler.isSchedulable(item) && !item.nextDue.isAfter(date),
+            parentId = parent?.id,
+            parentTitle = parent?.title,
+            subtopics = subtopics.map {
+                SubtopicRow(it.id, it.title, it.rung, it.isDraft, it.archivedAt != null)
+            }
         )
     }
 

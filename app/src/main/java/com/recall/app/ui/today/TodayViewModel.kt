@@ -37,7 +37,8 @@ data class TodayRow(
     val dueDate: LocalDate,
     val daysOverdue: Long,
     val lastReviewed: LocalDate?,
-    val lapses: Int
+    val lapses: Int,
+    val parentTitle: String? = null
 )
 
 data class TodayUiState(
@@ -143,7 +144,8 @@ class TodayViewModel(private val repository: Repository) : ViewModel() {
                 daysOverdue = ChronoUnit.DAYS.between(item.nextDue, today),
                 lastReviewed = reviews.maxOfOrNull { it.doneAt }
                     ?.let { Scheduler.localDate(Instant.ofEpochMilli(it), zone) },
-                lapses = reviews.count { it.action == ReviewAction.RESET }
+                lapses = reviews.count { it.action == ReviewAction.RESET },
+                parentTitle = topic.parentId?.let(snapshot.parentTitles::get)
             )
         }
 

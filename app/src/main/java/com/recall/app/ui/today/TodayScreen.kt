@@ -1,15 +1,10 @@
 package com.recall.app.ui.today
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,7 +16,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,19 +30,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.recall.app.scheduler.Scheduler
 import com.recall.app.scheduler.Snooze
 import com.recall.app.ui.components.DueRow
-import com.recall.app.ui.components.SectionLabel
 import com.recall.app.ui.components.TriageDrawer
 import com.recall.app.ui.components.UndoSnackbar
 import com.recall.app.ui.components.shortDate
@@ -88,7 +80,7 @@ fun TodayScreen(
 
     // The snackbar sits below the list, not over it, so it can never cover the drawer.
     Column(modifier.fillMaxSize()) {
-        if (!state.loading) SummaryStrip(state)
+        if (!state.loading) Header(state)
         Column(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 state.loading -> Unit
@@ -113,7 +105,6 @@ fun TodayScreen(
                     )
                 }
                 else -> LazyColumn(Modifier.fillMaxSize(), state = listState) {
-                    // One flat ledger: the view model already orders it oldest due first.
                     items(state.rows, key = { it.id }) { row ->
                         val open = openId == row.id
                         val requester = remember { BringIntoViewRequester() }
@@ -131,6 +122,7 @@ fun TodayScreen(
                             DueRow(
                                 title = row.title,
                                 systemName = row.systemName,
+                                parentTitle = row.parentTitle,
                                 rung = row.rung,
                                 daysOverdue = row.daysOverdue,
                                 isOpen = open,
@@ -140,7 +132,6 @@ fun TodayScreen(
                             )
                             if (open) {
                                 TriageDrawer(
-                                    rung = row.rung,
                                     dueDate = row.dueDate,
                                     lastReviewed = row.lastReviewed,
                                     lapses = row.lapses,
@@ -154,7 +145,7 @@ fun TodayScreen(
                                     onArchive = act { viewModel.archive(row) }
                                 )
                             }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            HorizontalDivider()
                         }
                     }
                     if (state.remaining > Scheduler.DAILY_CAP) {
@@ -182,46 +173,23 @@ fun TodayScreen(
     }
 }
 
-/** Operational queue counts: Overdue · Due now · Remaining. */
 @Composable
-private fun SummaryStrip(state: TodayUiState) {
-    Column {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            SummaryCell(
-                "Overdue",
-                state.overdue,
-                if (state.overdue > 0) RecallColors.Overdue else MaterialTheme.colorScheme.onSurface
-            )
-            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            SummaryCell("Due now", state.dueNow, MaterialTheme.colorScheme.onSurface)
-            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            SummaryCell("Remaining", state.remaining, MaterialTheme.colorScheme.onSurface)
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    }
-}
-
-@Composable
-private fun RowScope.SummaryCell(label: String, value: Int, color: Color) {
-    Column(
-        Modifier
-            .weight(1f)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-            .semantics(mergeDescendants = true) {}
-    ) {
-        SectionLabel(label)
-        Text(
-            text = "$value",
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            fontFamily = FontFamily.Monospace,
-            color = color
-        )
-    }
+private fun Header(state: TodayUiState) {
+    Text(
+        text = buildAnnotatedString {
+            if (state.overdue > 0) {
+                withStyle(SpanStyle(color = RecallColors.Overdue)) {
+                    append("Overdue ${state.overdue}")
+                }
+            } else {
+                append("Overdue 0")
+            }
+            append(" · Due now ${state.dueNow} · Remaining ${state.remaining}")
+        },
+        modifier = Modifier.padding(16.dp),
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface
+    )
 }
 
 @Composable

@@ -1,28 +1,27 @@
 package com.recall.app.ui
 
 import android.net.Uri
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.List
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,15 +29,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -49,7 +42,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.recall.app.R
 import com.recall.app.data.AppDatabase
 import com.recall.app.data.DataTransfer
 import com.recall.app.data.Repository
@@ -57,6 +49,8 @@ import com.recall.app.ui.library.AddEditScreen
 import com.recall.app.ui.library.LibraryScreen
 import com.recall.app.ui.library.LibraryView
 import com.recall.app.ui.library.LibraryViewModel
+import com.recall.app.ui.library.QuickAddDialog
+import com.recall.app.ui.library.QuickAddViewModel
 import com.recall.app.ui.library.TopicDetailScreen
 import com.recall.app.ui.library.TopicDetailViewModel
 import com.recall.app.ui.settings.SettingsScreen
@@ -65,11 +59,6 @@ import com.recall.app.ui.stats.StatsScreen
 import com.recall.app.ui.stats.StatsViewModel
 import com.recall.app.ui.today.TodayScreen
 import com.recall.app.ui.today.TodayViewModel
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-
-private val headerDate: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
 
 object Args {
     const val VIEW = "view"
@@ -106,9 +95,10 @@ private data class Tab(
     val route: String,
     val target: String,
     val label: String,
-    val icon: Int
+    val icon: ImageVector
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecallNavHost(
     repository: Repository,
@@ -120,20 +110,17 @@ fun RecallNavHost(
     val currentRoute = backStackEntry?.destination?.route ?: Routes.TODAY
 
     val tabs = listOf(
-        Tab(Routes.TODAY, Routes.TODAY, "Today", R.drawable.ic_nav_today),
-        Tab(Routes.LIBRARY, Routes.library(), "Library", R.drawable.ic_nav_library),
-        Tab(Routes.STATS, Routes.STATS, "Stats", R.drawable.ic_nav_stats)
+        Tab(Routes.TODAY, Routes.TODAY, "Today", Icons.Outlined.DateRange),
+        Tab(Routes.LIBRARY, Routes.library(), "Library", Icons.Outlined.List),
+        Tab(Routes.STATS, Routes.STATS, "Stats", Icons.Outlined.Info)
     )
     // Every Library view shares one route pattern, so only the view argument identifies the root.
     val libraryView = backStackEntry?.arguments?.getString(Args.VIEW) ?: LibraryView.ROOT.name
     val onTab = tabs.any { it.route == currentRoute } &&
         (currentRoute != Routes.LIBRARY || libraryView == LibraryView.ROOT.name)
 
-    // The system selected in Library, so the add button can preselect it.
-    var librarySystemId by rememberSaveable { mutableStateOf<String?>(null) }
-
     val title = when (currentRoute) {
-        Routes.LIBRARY -> if (libraryView == LibraryView.ARCHIVED.name) "Archived" else "Library"
+        Routes.LIBRARY -> "Library"
         Routes.STATS -> "Stats"
         Routes.DETAIL -> "Topic"
         Routes.ADD_EDIT -> "Add / Edit"
@@ -141,26 +128,70 @@ fun RecallNavHost(
         else -> "Today"
     }
 
+    val quickAddViewModel: QuickAddViewModel =
+        viewModel(factory = QuickAddViewModel.factory(repository))
+    var quickAddOpen by rememberSaveable { mutableStateOf(false) }
+    var librarySystem by rememberSaveable { mutableStateOf<String?>(null) }
+    if (quickAddOpen) {
+        QuickAddDialog(
+            viewModel = quickAddViewModel,
+            systemId = librarySystem.takeIf { currentRoute == Routes.LIBRARY },
+            onDismiss = { quickAddOpen = false }
+        )
+    }
+
     Scaffold(
         topBar = {
-            RecallTopBar(
-                title = title,
-                onTab = onTab,
-                onBack = { navController.popBackStack() },
-                onAdd = {
-                    val systemId = librarySystemId.takeIf { currentRoute == Routes.LIBRARY }
-                    navController.navigate(Routes.addEdit(systemId = systemId))
-                },
-                onSettings = { navController.navigate(Routes.settings()) }
-            )
+            Column {
+                TopAppBar(
+                    title = { Text(title) },
+                    navigationIcon = {
+                        if (!onTab) {
+                            IconButton(onClick = { navController.popBackStack() }) {
+                                Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
+                            }
+                        }
+                    },
+                    actions = {
+                        if (onTab) {
+                            if (currentRoute != Routes.STATS) {
+                                TextButton(
+                                    onClick = {
+                                        quickAddViewModel.reset()
+                                        quickAddOpen = true
+                                    }
+                                ) { Text("Quick add") }
+                            }
+                            IconButton(onClick = { navController.navigate(Routes.settings()) }) {
+                                Icon(Icons.Outlined.Settings, contentDescription = "Settings")
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    )
+                )
+                HorizontalDivider()
+            }
         },
         bottomBar = {
             if (onTab) {
-                MinimalBottomBar(
-                    tabs = tabs,
-                    currentRoute = currentRoute,
-                    onSelect = { navController.navigateToTab(it) }
-                )
+                Column {
+                    HorizontalDivider()
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        tonalElevation = 0.dp
+                    ) {
+                        tabs.forEach { tab ->
+                            NavigationBarItem(
+                                selected = currentRoute == tab.route,
+                                onClick = { navController.navigateToTab(tab.target) },
+                                icon = { Icon(tab.icon, contentDescription = null) },
+                                label = { Text(tab.label) }
+                            )
+                        }
+                    }
+                }
             }
         }
     ) { padding ->
@@ -197,7 +228,8 @@ fun RecallNavHost(
                         navController.navigate(Routes.library(LibraryView.ARCHIVED))
                     },
                     onOpenDetail = { navController.navigate(Routes.detail(it)) },
-                    onSystemFilter = { librarySystemId = it }
+                    onAdd = { navController.navigate(Routes.addEdit(systemId = it)) },
+                    onSystemFilter = { librarySystem = it }
                 )
             }
 
@@ -210,6 +242,7 @@ fun RecallNavHost(
                 TopicDetailScreen(
                     viewModel = detailViewModel,
                     onEdit = { navController.navigate(Routes.addEdit(topicId = it)) },
+                    onOpen = { navController.navigate(Routes.detail(it)) },
                     onGone = { navController.popBackStack() }
                 )
             }
@@ -269,124 +302,6 @@ fun RecallNavHost(
                     popUpTo(Routes.SETTINGS) { inclusive = true }
                 }
                 onOpenExportConsumed()
-            }
-        }
-    }
-}
-
-/** True-black header. Tabs show the app name, screen tag, date, add and settings. */
-@Composable
-private fun RecallTopBar(
-    title: String,
-    onTab: Boolean,
-    onBack: () -> Unit,
-    onAdd: () -> Unit,
-    onSettings: () -> Unit
-) {
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .background(MaterialTheme.colorScheme.background)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (onTab) {
-                Column(Modifier.weight(1f).padding(start = 12.dp, top = 6.dp, bottom = 6.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Recall",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        )
-                        Text(
-                            text = title.uppercase(),
-                            modifier = Modifier
-                                .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
-                                .semantics { heading() },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(
-                        text = LocalDate.now().format(headerDate),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onAdd, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.Add, contentDescription = "Add topic")
-                }
-                IconButton(onClick = onSettings, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.Settings, contentDescription = "Settings")
-                }
-            } else {
-                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.ArrowBack, contentDescription = "Back")
-                }
-                Text(
-                    text = title,
-                    modifier = Modifier.weight(1f).padding(start = 8.dp).semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Spacer(Modifier.size(48.dp))
-            }
-        }
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-    }
-}
-
-/** Three anchors, icon over label; the selected one is full ink. */
-@Composable
-private fun MinimalBottomBar(
-    tabs: List<Tab>,
-    currentRoute: String,
-    onSelect: (String) -> Unit
-) {
-    Column {
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            tabs.forEach { tab ->
-                val selected = currentRoute == tab.route
-                val tint = if (selected) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 56.dp)
-                        .selectable(
-                            selected = selected,
-                            role = Role.Tab,
-                            onClick = { onSelect(tab.target) }
-                        )
-                        .padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(tab.icon),
-                        contentDescription = null,
-                        tint = tint,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(tab.label, style = MaterialTheme.typography.labelSmall, color = tint)
-                }
             }
         }
     }

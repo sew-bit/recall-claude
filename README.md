@@ -55,6 +55,10 @@ gradle assembleDebug
 
 To sign a local build with the same key, set `RECALL_KEYSTORE_FILE` (absolute path to `recall.p12`) and `RECALL_KEYSTORE_PASSWORD` first. The APK is at `app/build/outputs/apk/debug/recall-debug.apk`.
 
+## Upgrading to subtopics (database version 3)
+
+A version 2 database is migrated in place; nothing is deleted. Save JSON first anyway. Backups made by this build cannot be imported by older builds.
+
 ## Upgrading from a build without Drafts
 
 The database layout changed and old data is **not** carried over: the first launch starts empty. Save JSON first if you might want it back, then import it.

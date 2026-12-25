@@ -78,7 +78,7 @@ class DataTransfer(
         db.withTransaction {
             deleteEverything()
             snapshot.systems.forEach { systems.insert(it) }
-            snapshot.topics.forEach { topics.insert(it) }
+            parentsFirst(snapshot.topics).forEach { topics.insert(it) }
             snapshot.reviews.forEach { reviews.insert(it) }
             snapshot.dailyStats.forEach { dailyStats.upsert(it) }
             snapshot.settings.forEach { settings.put(it) }
@@ -104,7 +104,7 @@ class DataTransfer(
 
     // ladder_days is metadata; it always reflects Ladder.kt, never an imported value.
     private suspend fun seedRequiredSettings() {
-        settings.put(SettingEntity("schema_version", "2"))
+        settings.put(SettingEntity("schema_version", "3"))
         settings.put(SettingEntity("ladder_days", Ladder.intervals.joinToString(",")))
     }
 
@@ -113,3 +113,7 @@ class DataTransfer(
         const val KEY_ZERO_STREAK = "digest_zero_streak"
     }
 }
+
+/** The parent_id foreign key is checked row by row, so parents must be inserted first. */
+internal fun parentsFirst(topics: List<TopicEntity>): List<TopicEntity> =
+    topics.sortedBy { it.parentId != null }

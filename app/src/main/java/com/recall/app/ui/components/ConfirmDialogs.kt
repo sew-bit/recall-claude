@@ -10,12 +10,17 @@ import com.recall.app.data.DeleteResult
 import com.recall.app.ui.theme.sheetBorder
 
 @Composable
-fun DeleteConfirmDialog(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun DeleteConfirmDialog(
+    name: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    consequence: String? = null
+) {
     AlertDialog(
         modifier = Modifier.sheetBorder(AlertDialogDefaults.shape),
         onDismissRequest = onDismiss,
         title = { Text("Delete “$name”?") },
-        text = { Text("This cannot be undone.") },
+        text = { Text(listOfNotNull(consequence, "This cannot be undone.").joinToString(" ")) },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Delete") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

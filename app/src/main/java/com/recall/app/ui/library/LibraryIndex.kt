@@ -27,7 +27,11 @@ data class LibraryRow(
     val rung: Int,
     val draft: Boolean,
     val archived: Boolean,
-    val nextDue: String? = null // null for a Draft
+    val parentId: String? = null,
+    /** Named on the row only when the parent is not the row just above. */
+    val parentTitle: String? = null,
+    /** Listed directly under its parent. */
+    val nested: Boolean = false
 )
 
 /** [systemId] is null for the Untagged group. */
@@ -49,7 +53,8 @@ object LibraryIndex {
 
     /**
      * Unarchived topics under their system, in system order, Untagged last. Empty groups are
-     * left out. All and the system filters include Drafts, marked as such.
+     * left out. All and the system filters include Drafts, marked as such. A subtopic sits
+     * under its parent when both are listed; otherwise it stands alone and names its parent.
      */
     fun groups(
         filter: LibraryFilter,
@@ -66,10 +71,21 @@ object LibraryIndex {
         val bySystem = shown.groupBy { it.systemId }
         val ordered = systems.sortedBy { it.sortOrder }.map { it.id to it.name } +
             (null to UNTAGGED)
+        val titles = titles(topics)
         return ordered.mapNotNull { (id, name) ->
             bySystem[id]?.let { members ->
-                LibraryGroup(id, name, members.map { row(it, systems) }.sortedWith(BY_TITLE))
+                LibraryGroup(id, name, nest(members.map { row(it, systems, titles) }))
             }
+        }
+    }
+
+    private fun nest(rows: List<LibraryRow>): List<LibraryRow> {
+        val listed = rows.mapTo(HashSet()) { it.id }
+        val (children, others) = rows.partition { it.parentId in listed }
+        val byParent = children.groupBy { it.parentId }
+        return others.sortedWith(BY_TITLE).flatMap { top ->
+            listOf(top) + byParent[top.id].orEmpty().sortedWith(BY_TITLE)
+                .map { it.copy(parentTitle = null, nested = true) }
         }
     }
 
@@ -81,23 +97,33 @@ object LibraryIndex {
     ): List<LibraryRow> {
         val needle = query.trim()
         if (needle.isEmpty()) return emptyList()
+        val titles = titles(topics)
         return topics.filter { it.title.contains(needle, ignoreCase = true) }
-            .map { row(it, systems) }
+            .map { row(it, systems, titles) }
             .sortedWith(BY_TITLE)
     }
 
-    fun archived(systems: List<SystemEntity>, topics: List<TopicEntity>): List<LibraryRow> =
-        topics.filter { it.archivedAt != null }
+    fun archived(systems: List<SystemEntity>, topics: List<TopicEntity>): List<LibraryRow> {
+        val titles = titles(topics)
+        return topics.filter { it.archivedAt != null }
             .sortedByDescending { it.archivedAt }
-            .map { row(it, systems) }
+            .map { row(it, systems, titles) }
+    }
 
-    private fun row(topic: TopicEntity, systems: List<SystemEntity>) = LibraryRow(
+    private fun titles(topics: List<TopicEntity>) = topics.associate { it.id to it.title }
+
+    private fun row(
+        topic: TopicEntity,
+        systems: List<SystemEntity>,
+        titles: Map<String, String>
+    ) = LibraryRow(
         id = topic.id,
         title = topic.title,
         systemName = systems.firstOrNull { it.id == topic.systemId }?.name,
         rung = topic.rung,
         draft = topic.isDraft,
         archived = topic.archivedAt != null,
-        nextDue = topic.nextDue
+        parentId = topic.parentId,
+        parentTitle = topic.parentId?.let(titles::get)
     )
 }
