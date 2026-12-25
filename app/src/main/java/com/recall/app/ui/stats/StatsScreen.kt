@@ -126,7 +126,7 @@ private fun Summary(data: StatsData) {
     Title("Stages")
     BarChart(
         data.stageCounts.mapIndexed { index, count ->
-            Bar("S${index + 1} +${Ladder.intervalFor(index + 1)}d", count)
+            BarItem("S${index + 1} +${Ladder.intervalFor(index + 1)}d", count)
         }
     )
 
@@ -148,14 +148,14 @@ private fun Details(data: StatsData) {
     Caption("Each column is 7 days. Bottom right is today.")
 
     Title("Next 7 days")
-    BarChart(data.forecast.map { Bar(weekday.format(it.date), it.total) })
+    BarChart(data.forecast.map { BarItem(weekday.format(it.date), it.total) })
     Caption("Today includes overdue items. Future reviews are not simulated.")
 
     Title("Coverage, 30 days")
     Text(percentText(data.coverage30dPercent))
 
     Title("8-week trend")
-    BarChart(data.trend.map { Bar(weekStart.format(it.weekStart), it.done) })
+    BarChart(data.trend.map { BarItem(weekStart.format(it.weekStart), it.done) })
 
     Title("Reset rate per stage")
     data.resetRatePercent.forEachIndexed { index, rate ->
