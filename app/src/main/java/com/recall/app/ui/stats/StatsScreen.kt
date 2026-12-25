@@ -32,8 +32,8 @@ import com.recall.app.data.StatsData
 import com.recall.app.data.StatsRange
 import com.recall.app.data.StatsCalculator
 import com.recall.app.scheduler.Ladder
-import com.recall.app.ui.components.Bar
 import com.recall.app.ui.components.BarChart
+import com.recall.app.ui.components.BarItem
 import com.recall.app.ui.components.Heatmap
 import com.recall.app.ui.components.ProgressBar
 import java.time.format.DateTimeFormatter

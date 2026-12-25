@@ -1,16 +1,16 @@
 package com.recall.app.ui.components
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 
+/** A single bar of a [BarChart]: its caption and its figure. */
 data class BarItem(val label: String, val value: Int)
 
+/** Vertical bars with a label and figure under each. */
 @Composable
 fun BarChart(items: List<BarItem>) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        items.forEach { item ->
-            Bar(item.label, item.value)
-        }
-    }
+    if (items.isEmpty()) return
+    ColumnChart(
+        labels = items.map { it.label },
+        values = items.map { it.value }
+    )
 }
