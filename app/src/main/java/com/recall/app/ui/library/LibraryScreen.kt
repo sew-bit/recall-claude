@@ -47,6 +47,7 @@ import com.recall.app.data.SystemEntity
 import com.recall.app.ui.Labels
 import com.recall.app.ui.components.DeleteBlockedDialog
 import com.recall.app.ui.components.DeleteConfirmDialog
+import com.recall.app.ui.theme.RecallColors
 
 @Composable
 fun LibraryScreen(
@@ -285,7 +286,8 @@ private fun TopicRow(
                     text = topic.title,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyLarge
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (topic.draft) MaterialTheme.colorScheme.onSurface else RecallColors.Progress
                 )
                 if (detail.isNotEmpty()) {
                     Text(

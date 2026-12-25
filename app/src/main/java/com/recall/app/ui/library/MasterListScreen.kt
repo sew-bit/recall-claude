@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import com.recall.app.data.MasterList
 import com.recall.app.ui.Labels
+import com.recall.app.ui.theme.RecallColors
 
 private const val SKIPPED_SHOWN = 8
 
@@ -155,7 +156,8 @@ fun MasterListScreen(viewModel: MasterListViewModel, onOpenDetail: (topicId: Str
                     .fillMaxWidth()
                     .clickable { onOpenDetail(topic.id) }
                     .padding(vertical = 12.dp),
-                maxLines = 2
+                maxLines = 2,
+                color = if (topic.isDraft) MaterialTheme.colorScheme.onSurface else RecallColors.Progress
             )
         }
     }
