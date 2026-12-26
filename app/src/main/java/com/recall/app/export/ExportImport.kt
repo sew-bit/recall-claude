@@ -27,7 +27,8 @@ import org.json.JSONTokener
 
 /** Backup format: JSON is complete and importable; CSV is for reading elsewhere. */
 object ExportImport {
-    private const val SCHEMA_VERSION = 4
+    private const val SCHEMA_VERSION = 5
+    private const val NO_STARTED_V4 = 4 // same as 5 without the three reading fields
     private const val NO_SUBTOPICS_V2 = 2 // same as 3 without parent_id
     private const val NO_QUICK_V3 = 3 // same as 4 without is_quick
     private const val FLAT_V1 = 1 // had kinds and parents, and no Drafts
@@ -57,6 +58,9 @@ object ExportImport {
                 .put("created_at", it.createdAt)
                 .put("parent_id", orNull(it.parentId))
                 .put("is_quick", it.isQuick)
+                .put("started_on", orNull(it.startedOn))
+                .put("postponed_until", orNull(it.postponedUntil))
+                .put("due_anchor", orNull(it.dueAnchor))
         })
         .put("reviews", array(snapshot.reviews) {
             JSONObject()
@@ -97,6 +101,7 @@ object ExportImport {
         val hasSubtopics = version > NO_SUBTOPICS_V2
 
         val hasQuick = version > NO_QUICK_V3
+        val hasStarted = version > NO_STARTED_V4
 
         val snapshot = ExportSnapshot(
             systems = root.objects("systems") {
@@ -124,7 +129,10 @@ object ExportImport {
                         isV1 -> it.string("kind") == "QUICK"
                         hasQuick -> it.boolean("is_quick")
                         else -> false
-                    }
+                    },
+                    startedOn = if (hasStarted) it.dateOrNull("started_on") else null,
+                    postponedUntil = if (hasStarted) it.dateOrNull("postponed_until") else null,
+                    dueAnchor = if (hasStarted) it.dateOrNull("due_anchor") else null
                 )
             },
             reviews = root.objects("reviews") {
@@ -151,7 +159,9 @@ object ExportImport {
             }
         )
         validate(snapshot)
-        return snapshot.copy(topics = withoutContainerDates(snapshot.topics))
+        // Since version 5 a split topic keeps its dates for its parts.
+        return if (hasStarted) snapshot
+        else snapshot.copy(topics = withoutContainerDates(snapshot.topics))
     }
 
     /** Older backups could date a topic that has subtopics. */
@@ -255,12 +265,14 @@ object ExportImport {
         "topics.csv" to csv(
             listOf(
                 "id", "title", "system_id", "note", "stage", "next_due",
-                "activated_on", "archived_at", "created_at", "parent_id", "is_quick"
+                "activated_on", "archived_at", "created_at", "parent_id", "is_quick",
+                "started_on", "postponed_until", "due_anchor"
             ),
             snapshot.topics.map {
                 listOf(
                     it.id, it.title, it.systemId, it.note, it.rung, it.nextDue,
-                    it.activatedOn, it.archivedAt, it.createdAt, it.parentId, it.isQuick
+                    it.activatedOn, it.archivedAt, it.createdAt, it.parentId, it.isQuick,
+                    it.startedOn, it.postponedUntil, it.dueAnchor
                 )
             }
         ),

@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.recall.app.data.InvalidReason
+import com.recall.app.ui.theme.RecallColors
 import com.recall.app.ui.theme.sheetBorder
 import kotlinx.coroutines.Dispatchers
 
@@ -131,12 +132,22 @@ fun AddEditScreen(viewModel: LibraryViewModel, onFinished: () -> Unit) {
             Button(
                 onClick = { viewModel.save(startDay0 = false) },
                 modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.small,
                 enabled = ready
-            ) { Text("Save") }
+            ) { Text("Save to Master list") }
+            if (form.canRead) {
+                OutlinedButton(
+                    onClick = { viewModel.save(startDay0 = false, startReading = true) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    enabled = ready
+                ) { Text("Save & start reading", color = RecallColors.Pass) }
+            }
             if (form.canStart) {
                 OutlinedButton(
                     onClick = { viewModel.save(startDay0 = true) },
                     modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
                     enabled = ready
                 ) { Text("Save & Start Day 0") }
             }

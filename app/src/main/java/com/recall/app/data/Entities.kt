@@ -18,7 +18,10 @@ data class SystemEntity(
     @ColumnInfo(name = "sort_order") val sortOrder: Int
 )
 
-/** A Draft has neither [activatedOn] nor [nextDue]; an activated topic has both. */
+/**
+ * Three states: not started (only in the Master list), started (being read: [startedOn]), and
+ * on the ladder ([activatedOn] and [nextDue], always both or neither).
+ */
 @Entity(
     tableName = "topics",
     foreignKeys = [
@@ -51,15 +54,29 @@ data class TopicEntity(
     /** Set for a subtopic. One level only; a subtopic has its own schedule. */
     @ColumnInfo(name = "parent_id") val parentId: String? = null,
     /** A short reading. Never a parent or a subtopic; same ladder as any topic. */
-    @ColumnInfo(name = "is_quick", defaultValue = "0") val isQuick: Boolean = false
+    @ColumnInfo(name = "is_quick", defaultValue = "0") val isQuick: Boolean = false,
+    /** The day reading began. Null if it never did. */
+    @ColumnInfo(name = "started_on") val startedOn: String? = null,
+    /** A postponed started topic stays off the bottom line until this day. */
+    @ColumnInfo(name = "postponed_until") val postponedUntil: String? = null,
+    /** While snoozed: the date it first fell due, so the delay is still counted. */
+    @ColumnInfo(name = "due_anchor") val dueAnchor: String? = null
 ) {
+    /** Not on the ladder yet, whether or not reading has begun. */
     val isDraft: Boolean get() = activatedOn == null
+
+    /** Being read, Day 0 not finished. */
+    val isStarted: Boolean get() = activatedOn == null && startedOn != null
 
     /** Null for a Draft: it has no schedule, so it never reaches the scheduler. */
     fun toSchedItem(): SchedItem? {
         if (isDraft) return null
         val due = nextDue ?: return null
-        return SchedItem(id, rung, LocalDate.parse(due), archivedAt != null, createdAt)
+        val date = LocalDate.parse(due)
+        return SchedItem(
+            id, rung, date, archivedAt != null, createdAt,
+            lateSince = dueAnchor?.let(LocalDate::parse) ?: date
+        )
     }
 }
 
@@ -84,7 +101,7 @@ data class ReviewEntity(
     @ColumnInfo(name = "done_at") val doneAt: Long
 )
 
-enum class ReadingAction { PASS, LAPSE, SNOOZE }
+enum class ReadingAction { PASS, HOLD, LAPSE, SNOOZE }
 
 /** What the latest reading action on a topic changed, so it can be taken back later. */
 @Entity(

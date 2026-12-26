@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
@@ -56,6 +55,9 @@ import com.recall.app.scheduler.Scheduler
 import com.recall.app.scheduler.Snooze
 import com.recall.app.ui.Labels
 import com.recall.app.ui.components.DeleteConfirmDialog
+import com.recall.app.ui.components.MiniButton
+import com.recall.app.ui.components.RatingButtons
+import com.recall.app.ui.components.RungPill
 import com.recall.app.ui.components.UndoSnackbar
 import com.recall.app.ui.components.shortDate
 import com.recall.app.ui.components.undoLabel
@@ -181,9 +183,14 @@ private fun DetailContent(
                 )
                 if (content.quick) Text("${Labels.QUICK} reading")
                 if (container) {
-                    Text("${Labels.subtopics(content.subtopics.size)} · no date of its own")
+                    Text("${Labels.subtopics(content.subtopics.size)} · reviewed through its parts")
+                } else if (content.startedOn != null) {
+                    Text(
+                        "${Labels.STARTED} ${shortDate(content.startedOn)} · not finished",
+                        color = RecallColors.Pass
+                    )
                 } else if (content.draft) {
-                    Text("${Labels.UNSCHEDULED} · not scheduled")
+                    Text("${Labels.NOT_STARTED} · in the Master list")
                 } else {
                     Text("R${content.rung} · Lapses ${content.lapses}")
                     content.nextDue?.let { due ->
@@ -219,25 +226,35 @@ private fun DetailContent(
             }
         } else if (content.draft && !container) {
             item(key = "start") {
-                Button(
-                    onClick = viewModel::startDay0,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Start Day 0") }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (content.startedOn == null) {
+                        Button(
+                            onClick = viewModel::startReading,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) { Text("Start reading") }
+                    }
+                    OutlinedButton(
+                        onClick = viewModel::startDay0,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text("Finished reading · Start Day 0", color = RecallColors.Pass) }
+                    if (content.startedOn != null) {
+                        TextButton(onClick = viewModel::stopReading) {
+                            Text("Return to Master list")
+                        }
+                    }
+                }
             }
         } else if (content.canReview) {
             item(key = "review") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { viewModel.lapse(content.title) },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) { Text("Lapse") }
-                    OutlinedButton(
-                        onClick = { viewModel.pass(content.title) },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) { Text("Pass") }
-                }
+                RatingButtons(
+                    rung = content.rung,
+                    busy = busy,
+                    onLapse = { viewModel.lapse(content.title) },
+                    onHold = { viewModel.hold(content.title) },
+                    onPass = { viewModel.pass(content.title) }
+                )
             }
         }
 
@@ -257,14 +274,23 @@ private fun DetailContent(
                 SubtopicLine(
                     child = child,
                     onOpen = { onOpen(child.id) },
+                    onStartReading = { viewModel.startSubtopicReading(child.id) },
                     onStart = { viewModel.startSubtopic(child.id) }
                 )
             }
             if (!content.archived) {
-                if (!container && !content.draft) {
-                    item(key = "add-warning") {
+                val hint = when {
+                    content.partsInherit && content.startedOn != null ->
+                        "Parts added today stay started."
+                    content.partsInherit ->
+                        "Parts added today keep this topic's stage and date."
+                    container -> "New parts wait in the Master list until started."
+                    else -> null
+                }
+                if (hint != null) {
+                    item(key = "add-hint") {
                         Text(
-                            "Adding a subtopic removes this topic's own date.",
+                            hint,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -279,7 +305,7 @@ private fun DetailContent(
                         value = newSubtopic,
                         onValueChange = { newSubtopic = it },
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Add subtopic (${Labels.UNSCHEDULED})") },
+                        placeholder = { Text("Add subtopic") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Sentences,
@@ -306,6 +332,7 @@ private fun DetailContent(
             items(content.history) { row ->
                 val action = when (row.action) {
                     ReviewAction.DONE -> "Pass"
+                    ReviewAction.HOLD -> "Hold"
                     ReviewAction.RESET -> "Lapse"
                 }
                 Text(
@@ -318,7 +345,12 @@ private fun DetailContent(
 }
 
 @Composable
-private fun SubtopicLine(child: SubtopicRow, onOpen: () -> Unit, onStart: () -> Unit) {
+private fun SubtopicLine(
+    child: SubtopicRow,
+    onOpen: () -> Unit,
+    onStartReading: () -> Unit,
+    onStart: () -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -331,17 +363,16 @@ private fun SubtopicLine(child: SubtopicRow, onOpen: () -> Unit, onStart: () -> 
                 .padding(vertical = 12.dp),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodyLarge
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (child.started) RecallColors.Pass else MaterialTheme.colorScheme.onSurface
         )
         when {
             child.archived -> Text("Archived", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            child.draft -> TextButton(
-                onClick = onStart,
-                modifier = Modifier
-                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                    .semantics { contentDescription = "Start Day 0 for ${child.title}" }
-            ) { Text("Start Day 0") }
-            else -> Text("R${child.rung}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            child.started -> MiniButton("Day 0", "Start Day 0 for ${child.title}", onStart)
+            child.draft -> MiniButton(
+                "Start", "Start reading ${child.title}", onStartReading, color = RecallColors.Pass
+            )
+            else -> RungPill("R${child.rung}")
         }
     }
 }
@@ -358,7 +389,7 @@ private fun OverflowMenu(
 
     val entries = buildList<Triple<String, Boolean, () -> Unit>> {
         add(Triple("Edit", true, onEdit))
-        if (!content.draft && !content.archived) {
+        if (!content.draft && !content.archived && content.subtopics.isEmpty()) {
             val due = content.canReview && !busy
             add(Triple("Snooze 1d", due) { viewModel.snooze(content.title, Snooze.ONE_DAY) })
             add(Triple("Snooze 3d", due) { viewModel.snooze(content.title, Snooze.THREE_DAYS) })

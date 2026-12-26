@@ -2,10 +2,14 @@ package com.recall.app.ui.library
 
 import com.recall.app.data.SystemEntity
 import com.recall.app.data.TopicEntity
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 /** Which filter chip is selected. [key] is what survives process death. */
 sealed class LibraryFilter(val key: String) {
     data object All : LibraryFilter("all")
+    data object Started : LibraryFilter("started")
+    /** Not started: no reading yet. */
     data object Drafts : LibraryFilter("drafts")
     data object Quick : LibraryFilter("quick")
     data class BySystem(val systemId: String) : LibraryFilter(PREFIX + systemId)
@@ -15,6 +19,7 @@ sealed class LibraryFilter(val key: String) {
 
         fun fromKey(key: String): LibraryFilter = when {
             key == Drafts.key -> Drafts
+            key == Started.key -> Started
             key == Quick.key -> Quick
             key.startsWith(PREFIX) -> BySystem(key.removePrefix(PREFIX))
             else -> All
@@ -35,8 +40,12 @@ data class LibraryRow(
     /** Listed directly under its parent. */
     val nested: Boolean = false,
     val quick: Boolean = false,
-    /** Above zero, this is a container: it has no dates of its own. */
-    val subtopicCount: Int = 0
+    /** Above zero, this is a split topic: its parts are reviewed, not itself. */
+    val subtopicCount: Int = 0,
+    val started: Boolean = false,
+    val nextDue: LocalDate? = null,
+    /** The date it first fell due: earlier than [nextDue] only while snoozed. */
+    val lateSince: LocalDate? = null
 )
 
 /** [systemId] is null for the Untagged group. */
@@ -45,6 +54,14 @@ data class LibraryGroup(val systemId: String?, val name: String, val rows: List<
 /** Pure grouping, filtering and search for the Library. */
 object LibraryIndex {
     const val UNTAGGED = "Untagged"
+
+    /** "Overdue 4d", "Due now" or "In 19d". Null for a topic that is not on the ladder. */
+    fun dueText(row: LibraryRow, today: LocalDate): String? {
+        val due = row.nextDue ?: return null
+        if (due > today) return "In ${ChronoUnit.DAYS.between(today, due)}d"
+        val late = ChronoUnit.DAYS.between(row.lateSince ?: due, today)
+        return if (late > 0) "Overdue ${late}d" else "Due now"
+    }
 
     private val BY_TITLE = compareBy<LibraryRow, String>(String.CASE_INSENSITIVE_ORDER) { it.title }
 
@@ -58,7 +75,7 @@ object LibraryIndex {
 
     /**
      * Unarchived topics under their system, in system order, Untagged last. Empty groups are
-     * left out. All and the system filters include Drafts, marked as such. A subtopic sits
+     * left out. All and the system filters include topics of every state. A subtopic sits
      * under its parent when both are listed; otherwise it stands alone and names its parent.
      */
     fun groups(
@@ -70,28 +87,57 @@ object LibraryIndex {
         val shown = topics.filter { topic ->
             topic.archivedAt == null && when (filter) {
                 LibraryFilter.All -> true
-                LibraryFilter.Drafts -> topic.isDraft && topic.id !in counts
+                LibraryFilter.Drafts ->
+                    topic.isDraft && !topic.isStarted && topic.id !in counts
+                LibraryFilter.Started -> topic.isStarted && topic.id !in counts
                 LibraryFilter.Quick -> topic.isQuick
                 is LibraryFilter.BySystem -> topic.systemId == filter.systemId
             }
         }
+        return grouped(shown, systems, topics, BY_TITLE)
+    }
+
+    /**
+     * The Master list: every topic there is, archived ones too, under its system in the order
+     * it was added. [query] narrows by title.
+     */
+    fun master(
+        systems: List<SystemEntity>,
+        topics: List<TopicEntity>,
+        query: String = ""
+    ): List<LibraryGroup> {
+        val needle = query.trim()
+        val shown = topics.filter { it.title.contains(needle, ignoreCase = true) }
+            .sortedBy { it.createdAt }
+        return grouped(shown, systems, topics, null)
+    }
+
+    /** [order] null keeps the order of [shown]. */
+    private fun grouped(
+        shown: List<TopicEntity>,
+        systems: List<SystemEntity>,
+        topics: List<TopicEntity>,
+        order: Comparator<LibraryRow>?
+    ): List<LibraryGroup> {
+        val counts = subtopicCounts(topics)
         val bySystem = shown.groupBy { it.systemId }
         val ordered = systems.sortedBy { it.sortOrder }.map { it.id to it.name } +
             (null to UNTAGGED)
         val titles = titles(topics)
         return ordered.mapNotNull { (id, name) ->
             bySystem[id]?.let { members ->
-                LibraryGroup(id, name, nest(members.map { row(it, systems, titles, counts) }))
+                LibraryGroup(id, name, nest(members.map { row(it, systems, titles, counts) }, order))
             }
         }
     }
 
-    private fun nest(rows: List<LibraryRow>): List<LibraryRow> {
+    private fun nest(rows: List<LibraryRow>, order: Comparator<LibraryRow>?): List<LibraryRow> {
+        fun sort(list: List<LibraryRow>) = if (order == null) list else list.sortedWith(order)
         val listed = rows.mapTo(HashSet()) { it.id }
         val (children, others) = rows.partition { it.parentId in listed }
         val byParent = children.groupBy { it.parentId }
-        return others.sortedWith(BY_TITLE).flatMap { top ->
-            listOf(top) + byParent[top.id].orEmpty().sortedWith(BY_TITLE)
+        return sort(others).flatMap { top ->
+            listOf(top) + sort(byParent[top.id].orEmpty())
                 .map { it.copy(parentTitle = null, nested = true) }
         }
     }
@@ -139,6 +185,9 @@ object LibraryIndex {
         parentId = topic.parentId,
         parentTitle = topic.parentId?.let(titles::get),
         quick = topic.isQuick,
-        subtopicCount = counts[topic.id] ?: 0
+        subtopicCount = counts[topic.id] ?: 0,
+        started = topic.isStarted,
+        nextDue = topic.nextDue?.let(LocalDate::parse),
+        lateSince = (topic.dueAnchor ?: topic.nextDue)?.let(LocalDate::parse)
     )
 }

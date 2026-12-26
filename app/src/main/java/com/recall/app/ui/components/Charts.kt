@@ -61,7 +61,7 @@ fun BarRow(label: String, fraction: Float, value: String) {
             fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        ProgressBar(fraction, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
+        ProgressBar(fraction, RecallColors.Progress, Modifier.weight(1f))
         Text(
             text = value,
             modifier = Modifier.width(40.dp),
@@ -90,7 +90,7 @@ fun ColumnChart(labels: List<String>, values: List<Int>) {
                         Modifier
                             .fillMaxWidth()
                             .height(60.dp * (value.toFloat() / max))
-                            .background(MaterialTheme.colorScheme.onSurface)
+                            .background(RecallColors.Progress)
                     )
                 }
                 Text(

@@ -68,10 +68,10 @@ class StatsCalculatorTest {
         assertNull(data.avgLatenessDays)
         assertEquals(0, data.overdueNow)
         assertEquals(0, data.newStarted)
-        assertEquals(List(5) { 0 }, data.stageCounts)
+        assertEquals(List(6) { 0 }, data.stageCounts)
         assertEquals(emptyList<SystemCompletion>(), data.perSystem)
         assertNull(data.coverage30dPercent)
-        assertEquals(List(5) { null }, data.resetRatePercent)
+        assertEquals(List(6) { null }, data.resetRatePercent)
         assertEquals(84, data.heatmap.size)
         assertEquals(TODAY.minusDays(83), data.heatmap.first().date)
         assertEquals(TODAY, data.heatmap.last().date)
@@ -81,21 +81,25 @@ class StatsCalculatorTest {
     }
 
     @Test
-    fun plannedAndDoneFollowTheRangeBoundaries() {
-        val days = listOf(
-            day(LocalDate.of(2026, 2, 28), planned = 100, done = 100), // last month
-            day(LocalDate.of(2026, 3, 1), planned = 1, done = 1),
-            day(MONDAY.minusDays(1), planned = 2, done = 1),           // previous Sunday
-            day(MONDAY, planned = 4, done = 2),
-            day(TODAY, planned = 8, done = 3),
-            day(TODAY.plusDays(1), planned = 100, done = 100)          // never counted
+    fun plannedCountsEachOwedReviewOnce() {
+        val reviews = listOf(
+            review("a", LocalDate.of(2026, 2, 28)),               // last month
+            review("a", LocalDate.of(2026, 3, 1)),
+            review("a", MONDAY.minusDays(1)),                     // previous Sunday
+            review("a", MONDAY, action = ReviewAction.HOLD),
+            review("a", TODAY),
+            review("b", TODAY, action = ReviewAction.RESET),
+            review("a", TODAY.plusDays(1))                        // never counted
         )
-        val today = stats(StatsRange.TODAY, days = days)
-        val week = stats(StatsRange.WEEK, days = days)
-        val month = stats(StatsRange.MONTH, days = days)
-        assertEquals(8 to 3, today.planned to today.done)
-        assertEquals(12 to 5, week.planned to week.done)
-        assertEquals(15 to 7, month.planned to month.done)
+        // Overdue for a week, so it sits in seven daily rows but is one review owed.
+        val topics = listOf(topic("a"), topic("b"), topic("c", nextDue = TODAY.minusDays(7)))
+        val days = (0L..7L).map { day(TODAY.minusDays(it), planned = 1) }
+        val today = stats(StatsRange.TODAY, topics, reviews, days = days)
+        val week = stats(StatsRange.WEEK, topics, reviews, days = days)
+        val month = stats(StatsRange.MONTH, topics, reviews, days = days)
+        assertEquals(3 to 1, today.planned to today.done)
+        assertEquals(4 to 2, week.planned to week.done)
+        assertEquals(6 to 4, month.planned to month.done)
     }
 
     @Test
@@ -142,7 +146,7 @@ class StatsCalculatorTest {
             topics = listOf(topic("live", nextDue = TODAY), draft("d1"), draft("d2", null)),
             reviews = listOf(review("live", TODAY))
         )
-        assertEquals(listOf(1, 0, 0, 0, 0), data.stageCounts)
+        assertEquals(listOf(1, 0, 0, 0, 0, 0), data.stageCounts)
         assertEquals(0, data.overdueNow)
         assertEquals(1, data.forecast.sumOf { it.total })
         assertEquals(100, data.coverage30dPercent)
@@ -158,7 +162,7 @@ class StatsCalculatorTest {
             topic("gone", rung = 1, nextDue = overdue, archived = true)
         )
         val data = stats(topics = topics)
-        assertEquals(listOf(0, 0, 1, 0, 1), data.stageCounts)
+        assertEquals(listOf(0, 0, 1, 0, 1, 0), data.stageCounts)
         assertEquals(1, data.overdueNow)
         assertEquals(2, data.forecast.first().total)
     }
@@ -198,7 +202,7 @@ class StatsCalculatorTest {
             review("d", TODAY, fromRung = 4)
         )
         assertEquals(
-            listOf(null, 25, null, 0, null),
+            listOf(null, 25, null, 0, null, null),
             stats(reviews = reviews).resetRatePercent
         )
     }

@@ -1,5 +1,7 @@
 # ARCHITECTURE.md — Recall
 
+> Schema 5 (SPEC.md is current): six rungs `[1,4,9,18,35,70]`; `ReviewAction` adds `HOLD`; Lapse drops two rungs; `TopicEntity` adds `startedOn`, `postponedUntil`, `dueAnchor`; `Repository` adds `observeStarted`, `startReading`, `stopReading`, `postponeReading`, `hold`; split topics keep their dates; `scheduler/StartedRotation.kt` picks the topic for the bottom line.
+
 > Phase 13 (see SPEC.md) supersedes this file where they differ. These contracts describe Phases 1–12.
 >
 > Since Phase 13 PR 4 there is one kind of topic. `Kind`, `parentId`, the subtopic/quick rules, the version 1 schema and the Library drill-down routes below are history; see SPEC.md for the current schema and screens.

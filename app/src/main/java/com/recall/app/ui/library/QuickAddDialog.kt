@@ -29,7 +29,13 @@ import com.recall.app.ui.theme.sheetBorder
 
 /** Enter saves the line as a Quick reading and keeps typing; Add saves the rest and closes. */
 @Composable
-fun QuickAddDialog(viewModel: QuickAddViewModel, systemId: String?, onDismiss: () -> Unit) {
+fun QuickAddDialog(
+    viewModel: QuickAddViewModel,
+    systemId: String?,
+    onDismiss: () -> Unit,
+    /** Opens the full Add screen, for a topic that is not a quick reading. */
+    onFullForm: () -> Unit
+) {
     val state by viewModel.state.collectAsState()
     val systems by viewModel.systems.collectAsState()
     var text by rememberSaveable { mutableStateOf("") }
@@ -45,7 +51,7 @@ fun QuickAddDialog(viewModel: QuickAddViewModel, systemId: String?, onDismiss: (
     AlertDialog(
         modifier = Modifier.sheetBorder(AlertDialogDefaults.shape),
         onDismissRequest = onDismiss,
-        title = { Text("Quick add") },
+        title = { Text("Quick add", style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -63,11 +69,12 @@ fun QuickAddDialog(viewModel: QuickAddViewModel, systemId: String?, onDismiss: (
                     )
                 )
                 Text(
-                    text = "${Labels.QUICK} reading · ${Labels.UNSCHEDULED} · $target" +
+                    text = "${Labels.QUICK} reading · ${Labels.STARTED} · $target" +
                         if (state.added > 0) " · Added ${state.added}" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                TextButton(onClick = onFullForm) { Text("Add a full topic instead") }
                 if (state.error != null) {
                     Text("Could not save. Close and try again.", color = MaterialTheme.colorScheme.error)
                 }

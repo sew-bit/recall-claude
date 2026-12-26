@@ -43,7 +43,8 @@ class SchedulerTest {
                 arrayOf<Any>(2, 3, 9L),
                 arrayOf<Any>(3, 4, 18L),
                 arrayOf<Any>(4, 5, 35L),
-                arrayOf<Any>(5, 5, 35L)
+                arrayOf<Any>(5, 6, 70L),
+                arrayOf<Any>(6, 6, 70L)
             )
         }
 
@@ -58,7 +59,7 @@ class SchedulerTest {
     class LadderRules {
         @Test
         fun intervalsAreFixed() {
-            assertEquals(listOf(1, 4, 9, 18, 35), Ladder.intervals)
+            assertEquals(listOf(1, 4, 9, 18, 35, 70), Ladder.intervals)
         }
 
         @Test
@@ -66,18 +67,18 @@ class SchedulerTest {
             var date = TODAY
             var schedule = Scheduler.create(date)
             val days = mutableListOf<Long>()
-            repeat(6) {
+            repeat(7) {
                 date = schedule.nextDue
                 days += date.toEpochDay() - TODAY.toEpochDay()
                 schedule = Scheduler.done(schedule, date)
             }
-            assertEquals(listOf(1L, 5L, 14L, 32L, 67L, 102L), days)
+            assertEquals(listOf(1L, 5L, 14L, 32L, 67L, 137L, 207L), days)
         }
 
         @Test
         fun outOfRangeStageIsRejected() {
             assertThrows(IllegalArgumentException::class.java) { Ladder.intervalFor(0) }
-            assertThrows(IllegalArgumentException::class.java) { Ladder.intervalFor(6) }
+            assertThrows(IllegalArgumentException::class.java) { Ladder.intervalFor(7) }
         }
     }
 
@@ -89,8 +90,22 @@ class SchedulerTest {
         }
 
         @Test
-        fun resetReturnsToStage1DueTomorrow() {
-            assertEquals(Schedule(1, TODAY.plusDays(1)), Scheduler.reset(TODAY))
+        fun lapseDropsTwoStagesButNotBelowTheFirst() {
+            val expected = mapOf(1 to 1, 2 to 1, 3 to 1, 4 to 2, 5 to 3, 6 to 4)
+            expected.forEach { (from, to) ->
+                assertEquals(
+                    Schedule(to, Ladder.nextDue(to, TODAY)),
+                    Scheduler.reset(Schedule(from, TODAY), TODAY)
+                )
+            }
+        }
+
+        @Test
+        fun holdKeepsTheStageAndCountsFromToday() {
+            assertEquals(
+                Schedule(3, TODAY.plusDays(9)),
+                Scheduler.hold(Schedule(3, TODAY.minusDays(4)), TODAY)
+            )
         }
     }
 

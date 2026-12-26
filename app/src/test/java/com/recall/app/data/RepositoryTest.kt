@@ -49,7 +49,7 @@ class RepositoryTest {
         val before = db.stats()
         assertEquals(0, before.newStarted)
         assertEquals(0, before.planned)
-        assertEquals(listOf(0, 0, 0, 0, 0), before.stageCounts)
+        assertEquals(listOf(0, 0, 0, 0, 0, 0), before.stageCounts)
         assertTrue(repo.observeToday().first().topics.isEmpty())
 
         assertTrue(repo.startDay0(id))
@@ -60,7 +60,7 @@ class RepositoryTest {
         assertEquals(1, topic.rung)
         val after = db.stats()
         assertEquals(1, after.newStarted)
-        assertEquals(listOf(1, 0, 0, 0, 0), after.stageCounts)
+        assertEquals(listOf(1, 0, 0, 0, 0, 0), after.stageCounts)
         assertFalse("Day 0 happens once", repo.startDay0(id))
     }
 
@@ -205,40 +205,60 @@ class RepositoryTest {
     // Parents have no date
 
     @Test
-    fun firstSubtopicRemovesTheParentsDateAndTakesItOutOfTheQueue() = runBlocking {
+    fun splittingMovesTheStageAndDateToTheParts() = runBlocking {
         val parent = dueTopic("Valves")
-        assertEquals(1, db.days.getValue(db.today.toString()).planned)
+        val before = db.topics.getValue(parent)
 
-        val child = draft("Mitral stenosis", parentId = parent)
+        val first = draft("Mitral stenosis", parentId = parent)
+        val second = draft("Aortic stenosis", parentId = parent)
 
-        val topic = db.topics.getValue(parent)
-        assertNull(topic.nextDue)
-        assertNull(topic.activatedOn)
-        assertTrue(repo.observeToday().first().topics.isEmpty())
-        assertEquals(0, db.days.getValue(db.today.toString()).planned)
-        assertEquals(0, db.days.getValue(db.today.toString()).overdueEnd)
-        val stats = db.stats()
-        assertEquals(0, stats.overdueNow)
-        assertEquals(listOf(0, 0, 0, 0, 0), stats.stageCounts)
-        assertFalse("a parent cannot be started", repo.startDay0(parent))
+        for (part in listOf(first, second)) {
+            val child = db.topics.getValue(part)
+            assertEquals(before.rung, child.rung)
+            assertEquals(before.nextDue, child.nextDue)
+            assertEquals(before.activatedOn, child.activatedOn)
+        }
+        assertEquals(setOf(first, second), repo.observeToday().first().topics.map { it.id }.toSet())
+        assertEquals(2, db.days.getValue(db.today.toString()).planned)
+        assertEquals(listOf(2, 0, 0, 0, 0, 0), db.stats().stageCounts)
+        assertFalse("a split topic cannot be started", repo.startDay0(parent))
+        assertFalse(repo.startReading(parent))
         assertEquals(ActionResult.NotEligible, repo.markDone(parent))
-
-        repo.startDay0(child)
-        assertEquals(listOf(1, 0, 0, 0, 0), db.stats().stageCounts)
     }
 
     @Test
-    fun removingTheLastSubtopicLeavesAnUnscheduledStandaloneTopic() = runBlocking {
+    fun aPartAddedOnALaterDayStartsFresh() = runBlocking {
+        val parent = dueTopic("Valves")
+        draft("Mitral stenosis", parentId = parent)
+        db.passDays(1)
+        val later = draft("Tricuspid", parentId = parent)
+
+        assertNull(db.topics.getValue(later).activatedOn)
+        assertNull(db.topics.getValue(later).startedOn)
+    }
+
+    @Test
+    fun splittingAStartedTopicKeepsItsPartsStarted() = runBlocking {
+        val parent = draft("Valves")
+        assertTrue(repo.startReading(parent))
+        val child = draft("Mitral stenosis", parentId = parent)
+
+        assertEquals(db.today.toString(), db.topics.getValue(child).startedOn)
+        assertEquals(listOf(child), repo.observeStarted().first().map { it.id })
+    }
+
+    @Test
+    fun deletingEveryPartBringsTheTopicBackWithItsSchedule() = runBlocking {
         val parent = dueTopic("Valves")
         repo.markDone(parent)
+        val before = db.topics.getValue(parent)
         val child = draft("Mitral stenosis", parentId = parent)
         assertEquals("history is kept", 1, db.reviews.size)
 
         repo.deleteTopic(child)
 
-        assertTrue(db.topics.getValue(parent).isDraft)
-        assertTrue(repo.startDay0(parent))
-        assertEquals(1, db.topics.getValue(parent).rung)
+        assertEquals(before, db.topics.getValue(parent))
+        assertEquals(listOf(parent), repo.observeToday().first().topics.map { it.id })
     }
 
     @Test
@@ -249,8 +269,86 @@ class RepositoryTest {
 
         assertEquals(UndoResult.STALE, repo.undo(token))
         assertEquals(UndoResult.STALE, repo.undoLastReading(parent))
-        assertNull(db.topics.getValue(parent).nextDue)
         assertEquals(1, db.reviews.size)
+    }
+
+    // Started
+
+    @Test
+    fun masterListImportsWaitAndQuickAddsAreStarted() = runBlocking {
+        repo.importMasterList(null, "Asthma")
+        repo.createQuickTopics(listOf("ECG leads"))
+
+        assertEquals(listOf("ECG leads"), repo.observeStarted().first().map { it.title })
+        assertEquals(2, repo.observeLibrary().first().topics.size)
+    }
+
+    @Test
+    fun startedTopicsCanBePostponedReturnedAndFinished() = runBlocking {
+        val id = draft("Asthma")
+        assertTrue(repo.startReading(id))
+        assertTrue(db.topics.getValue(id).isStarted)
+
+        repo.postponeReading(id)
+        assertEquals(db.today.plusDays(1), repo.observeStarted().first().single().postponedUntil)
+
+        repo.stopReading(id)
+        assertTrue(repo.observeStarted().first().isEmpty())
+
+        repo.startReading(id)
+        assertTrue(repo.startDay0(id))
+        assertFalse(db.topics.getValue(id).isStarted)
+        assertTrue(repo.observeStarted().first().isEmpty())
+    }
+
+    // Hold, lapse and snooze
+
+    @Test
+    fun holdKeepsTheStageCountsAsDoneAndCanBeUndone() = runBlocking {
+        val id = dueTopic()
+        val before = db.topics.getValue(id)
+
+        val token = repo.hold(id).token()
+
+        assertEquals(1, db.topics.getValue(id).rung)
+        assertEquals(db.today.plusDays(1).toString(), db.topics.getValue(id).nextDue)
+        assertEquals(1, db.days.getValue(db.today.toString()).done)
+        assertEquals(UndoResult.RESTORED, repo.undo(token))
+        assertEquals(before, db.topics.getValue(id))
+        assertTrue(db.reviews.isEmpty())
+    }
+
+    @Test
+    fun aSnoozeDoesNotHideHowLateTheReviewWas() = runBlocking {
+        val id = dueTopic()
+        val firstDue = db.topics.getValue(id).nextDue!!
+
+        repo.snooze(id, Snooze.THREE_DAYS)
+        db.passDays(3)
+        repo.openDay(db.today)
+        repo.snooze(id, Snooze.ONE_DAY)
+        assertEquals(firstDue, db.topics.getValue(id).dueAnchor)
+        db.passDays(1)
+        repo.openDay(db.today)
+        val snoozed = db.topics.getValue(id)
+        val token = repo.markDone(id).token()
+
+        assertEquals(firstDue, db.reviews.values.single().dueDate)
+        assertNull(db.topics.getValue(id).dueAnchor)
+        assertEquals(4.0, db.stats().avgLatenessDays!!, 0.0)
+
+        repo.undo(token)
+        assertEquals(snoozed, db.topics.getValue(id))
+    }
+
+    @Test
+    fun undoingASnoozeRemovesItsAnchor() = runBlocking {
+        val id = dueTopic()
+        val before = db.topics.getValue(id)
+
+        repo.undo(repo.snooze(id, Snooze.ONE_DAY).token())
+
+        assertEquals(before, db.topics.getValue(id))
     }
 
     // The three kinds
@@ -371,6 +469,6 @@ class RepositoryTest {
         val stats = db.stats()
         assertEquals(listOf("Cardio"), stats.perSystem.map { it.systemName })
         assertEquals(1, stats.perSystem.single().done)
-        assertEquals(listOf(0, 0, 0, 0, 0), stats.stageCounts)
+        assertEquals(listOf(0, 1, 0, 0, 0, 0), stats.stageCounts)
     }
 }

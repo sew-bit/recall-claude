@@ -27,3 +27,18 @@ internal val MIGRATION_3_4_SQL: List<String> = listOf(
         "WHERE `id` IN (SELECT `parent_id` FROM `topics` WHERE `parent_id` IS NOT NULL)",
     "UPDATE `settings` SET `value` = '4' WHERE `key` = 'schema_version'"
 )
+
+/**
+ * 4 → 5: the started state, the snooze anchor and the sixth stage. Unfinished Quick readings
+ * count as started; other unscheduled topics wait in the Master list.
+ */
+internal val MIGRATION_4_5_SQL: List<String> = listOf(
+    "ALTER TABLE `topics` ADD COLUMN `started_on` TEXT",
+    "ALTER TABLE `topics` ADD COLUMN `postponed_until` TEXT",
+    "ALTER TABLE `topics` ADD COLUMN `due_anchor` TEXT",
+    "UPDATE `topics` SET `started_on` = " +
+        "date(`created_at` / 1000, 'unixepoch', 'localtime') " +
+        "WHERE `is_quick` = 1 AND `activated_on` IS NULL",
+    "UPDATE `settings` SET `value` = '1,4,9,18,35,70' WHERE `key` = 'ladder_days'",
+    "UPDATE `settings` SET `value` = '5' WHERE `key` = 'schema_version'"
+)

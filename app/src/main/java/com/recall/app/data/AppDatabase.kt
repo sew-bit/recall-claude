@@ -16,7 +16,7 @@ import com.recall.app.scheduler.Ladder
         SettingEntity::class,
         ReadingUndoEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -39,19 +39,19 @@ abstract class AppDatabase : RoomDatabase() {
             }
 
         // Version 2 (drafts, one kind of topic) starts clean: a version 1 database is
-        // dropped, not migrated. Later versions get no destructive fallback: 2 → 3 → 4
+        // dropped, not migrated. Later versions get no destructive fallback: 2 → 3 → 4 → 5
         // migrate in place.
         private fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, NAME)
                 .fallbackToDestructiveMigrationFrom(1)
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .addCallback(SeedCallback)
                 .build()
 
         private object SeedCallback : RoomDatabase.Callback() {
             // onOpen, not onCreate: onCreate does not run after a destructive upgrade.
             override fun onOpen(db: SupportSQLiteDatabase) {
-                seed(db, "schema_version", "4")
+                seed(db, "schema_version", "5")
                 seed(db, "ladder_days", Ladder.intervals.joinToString(","))
             }
 

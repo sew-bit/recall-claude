@@ -3,6 +3,7 @@ package com.recall.app.data
 import java.sql.Connection
 import java.sql.DriverManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Runs the shipped 2 → 3 statements on a real SQLite database holding version 2 data. */
@@ -132,6 +133,26 @@ class MigrationTest {
                 "DELETE FROM topics WHERE id = 'a'"
             )
             assertEquals(emptyList<List<String?>>(), db.rows("SELECT * FROM reading_undo"))
+        }
+    }
+
+    @Test
+    fun versionFiveAddsReadingColumnsAndStartsUnfinishedQuickReadings() {
+        versionTwo().use { db ->
+            db.run(*MIGRATION_2_3_SQL.toTypedArray())
+            db.run(*MIGRATION_3_4_SQL.toTypedArray())
+            db.run("UPDATE topics SET is_quick = 1, activated_on = NULL, next_due = NULL")
+            val before = db.rows("SELECT id FROM topics ORDER BY id")
+
+            db.run(*MIGRATION_4_5_SQL.toTypedArray())
+
+            assertEquals(before, db.rows("SELECT id FROM topics ORDER BY id"))
+            val rows = db.rows("SELECT started_on, postponed_until, due_anchor FROM topics")
+            assertTrue(rows.all { it[0] != null && it[1] == null && it[2] == null })
+            assertEquals(
+                listOf(listOf("5")),
+                db.rows("SELECT value FROM settings WHERE `key` = 'schema_version'")
+            )
         }
     }
 }

@@ -33,7 +33,7 @@ interface SystemDao {
     suspend fun deleteAll()
 }
 
-// A Draft (activated_on IS NULL) is library-only. Due, stats and digest code reads the
+// A topic not on the ladder (activated_on IS NULL) is never due. Due, stats and digest code reads the
 // *Scheduled queries, so a Draft is never even loaded there.
 
 @Dao
@@ -92,8 +92,17 @@ interface TopicDao {
     @Update
     suspend fun update(topic: TopicEntity)
 
-    @Query("UPDATE topics SET rung = :rung, next_due = :nextDue WHERE id = :id")
-    suspend fun updateSchedule(id: String, rung: Int, nextDue: String)
+    @Query(
+        """UPDATE topics SET rung = :rung, next_due = :nextDue, due_anchor = :dueAnchor
+        WHERE id = :id"""
+    )
+    suspend fun updateSchedule(id: String, rung: Int, nextDue: String, dueAnchor: String?)
+
+    @Query(
+        """UPDATE topics SET started_on = :startedOn, postponed_until = :postponedUntil
+        WHERE id = :id"""
+    )
+    suspend fun setReading(id: String, startedOn: String?, postponedUntil: String?)
 
     /** Start Day 0. Does nothing to a topic that is activated, archived or has subtopics. */
     @Query(
@@ -102,10 +111,6 @@ interface TopicDao {
         AND NOT EXISTS (SELECT 1 FROM topics AS child WHERE child.parent_id = :id)"""
     )
     suspend fun activate(id: String, activatedOn: String, rung: Int, nextDue: String): Int
-
-    /** Removes the dates, for a topic that has just become a container. */
-    @Query("UPDATE topics SET activated_on = NULL, next_due = NULL, rung = 1 WHERE id = :id")
-    suspend fun unschedule(id: String)
 
     @Query("UPDATE topics SET archived_at = :archivedAt WHERE id = :id")
     suspend fun setArchivedAt(id: String, archivedAt: Long?)
@@ -131,7 +136,7 @@ interface ReviewDao {
     @Query("SELECT * FROM reviews WHERE topic_id = :topicId ORDER BY done_at DESC")
     fun observeForTopic(topicId: String): Flow<List<ReviewEntity>>
 
-    @Query("SELECT COUNT(*) FROM reviews WHERE action = 'DONE' AND done_at >= :from AND done_at < :until")
+    @Query("SELECT COUNT(*) FROM reviews WHERE action IN ('DONE', 'HOLD') AND done_at >= :from AND done_at < :until")
     suspend fun countDone(from: Long, until: Long): Int
 
     @Query("SELECT * FROM reviews")

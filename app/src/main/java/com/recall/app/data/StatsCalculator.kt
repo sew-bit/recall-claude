@@ -39,7 +39,8 @@ object StatsCalculator {
         val dated = reviews.map {
             Review(it, Scheduler.localDate(Instant.ofEpochMilli(it.doneAt), zone))
         }
-        val done = dated.filter { it.row.action == ReviewAction.DONE }
+        // A held (shaky) review was still a review, so it counts as done.
+        val done = dated.filter { it.row.action != ReviewAction.RESET }
         val doneInRange = done.filter { it.date in start..today }
         val doneByDate = done.groupingBy { it.date }.eachCount()
 
@@ -50,8 +51,9 @@ object StatsCalculator {
         val active = scheduled.mapNotNull { it.toSchedItem() }.filter(Scheduler::isSchedulable)
         val due = active.filter { !it.nextDue.isAfter(today) }
 
-        // Daily snapshots: an item carried over counts once for each day it was planned.
-        val days = dailyStats.filter { LocalDate.parse(it.date) in start..today }
+        // Each review owed counts once, however many days it was carried: those answered in
+        // the range (lapses too) plus those still waiting.
+        val answered = dated.count { it.date in start..today }
 
         val late = doneInRange.mapNotNull {
             ChronoUnit.DAYS.between(LocalDate.parse(it.row.dueDate), it.date).takeIf { d -> d > 0 }
@@ -73,11 +75,11 @@ object StatsCalculator {
             .mapTo(HashSet()) { it.row.topicId }
 
         return StatsData(
-            planned = days.sumOf { it.planned },
-            done = days.sumOf { it.done },
+            planned = answered + due.size,
+            done = doneInRange.size,
             onTimePercent = percent(doneInRange.size - late.size, doneInRange.size),
             avgLatenessDays = if (late.isEmpty()) null else late.average(),
-            overdueNow = due.count { it.nextDue < today },
+            overdueNow = due.count { it.lateSince < today },
             newStarted = scheduled.count { topic ->
                 topic.activatedOn?.let { LocalDate.parse(it) in start..today } == true
             },

@@ -40,7 +40,8 @@ data class SubtopicRow(
     val title: String,
     val rung: Int,
     val draft: Boolean,
-    val archived: Boolean
+    val archived: Boolean,
+    val started: Boolean = false
 )
 
 sealed interface DetailUiState {
@@ -62,7 +63,11 @@ sealed interface DetailUiState {
         val parentTitle: String? = null,
         val subtopics: List<SubtopicRow> = emptyList(),
         val quick: Boolean = false,
-        /** Set while the latest Pass, Lapse or Snooze can still be taken back. */
+        /** The day reading began, while it is still unfinished. */
+        val startedOn: LocalDate? = null,
+        /** True if a part added now takes over this topic's stage and dates. */
+        val partsInherit: Boolean = false,
+        /** Set while the latest Pass, Hold, Lapse or Snooze can still be taken back. */
         val lastReading: LastReading? = null
     ) : DetailUiState
 }
@@ -105,6 +110,20 @@ class TopicDetailViewModel(
     fun pass(title: String) = act(title) { repository.markDone(topicId) }
 
     fun lapse(title: String) = act(title) { repository.reset(topicId) }
+
+    fun hold(title: String) = act(title) { repository.hold(topicId) }
+
+    fun startReading() {
+        viewModelScope.launch { repository.startReading(topicId) }
+    }
+
+    fun stopReading() {
+        viewModelScope.launch { repository.stopReading(topicId) }
+    }
+
+    fun startSubtopicReading(id: String) {
+        viewModelScope.launch { repository.startReading(id) }
+    }
 
     fun snooze(title: String, by: Snooze) = act(title) { repository.snooze(topicId, by) }
 
@@ -176,7 +195,10 @@ class TopicDetailViewModel(
 
     private fun TopicDetail.toContent(date: LocalDate): DetailUiState.Content {
         val zone = ZoneId.systemDefault()
-        val item = topic.toSchedItem()
+        // A split topic keeps its dates for its parts, but shows and reviews none itself.
+        val split = subtopics.isNotEmpty()
+        val item = if (split) null else topic.toSchedItem()
+        val firstPart = subtopics.minOfOrNull { it.createdAt }
         return DetailUiState.Content(
             id = topic.id,
             title = topic.title,
@@ -185,7 +207,14 @@ class TopicDetailViewModel(
             draft = topic.isDraft,
             archived = topic.archivedAt != null,
             nextDue = item?.nextDue,
-            daysOverdue = item?.let { ChronoUnit.DAYS.between(it.nextDue, date) } ?: 0,
+            daysOverdue = item?.let { ChronoUnit.DAYS.between(it.lateSince, date) } ?: 0,
+            startedOn = if (!split && topic.isStarted) {
+                topic.startedOn?.let(LocalDate::parse)
+            } else {
+                null
+            },
+            partsInherit = (topic.activatedOn != null || topic.startedOn != null) &&
+                (firstPart == null || Scheduler.localDate(Instant.ofEpochMilli(firstPart), zone) == date),
             lapses = reviews.count { it.action == ReviewAction.RESET },
             history = reviews.map {
                 HistoryRow(
@@ -198,7 +227,9 @@ class TopicDetailViewModel(
             parentId = parent?.id,
             parentTitle = parent?.title,
             subtopics = subtopics.map {
-                SubtopicRow(it.id, it.title, it.rung, it.isDraft, it.archivedAt != null)
+                SubtopicRow(
+                    it.id, it.title, it.rung, it.isDraft, it.archivedAt != null, it.isStarted
+                )
             },
             quick = topic.isQuick
         )

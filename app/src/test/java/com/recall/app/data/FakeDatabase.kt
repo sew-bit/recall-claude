@@ -97,8 +97,14 @@ class FakeDatabase {
             topics[topic.id] = topic
         }
         override suspend fun update(topic: TopicEntity) = change(topic.id) { topic }
-        override suspend fun updateSchedule(id: String, rung: Int, nextDue: String) =
-            change(id) { it.copy(rung = rung, nextDue = nextDue) }
+        override suspend fun updateSchedule(
+            id: String,
+            rung: Int,
+            nextDue: String,
+            dueAnchor: String?
+        ) = change(id) { it.copy(rung = rung, nextDue = nextDue, dueAnchor = dueAnchor) }
+        override suspend fun setReading(id: String, startedOn: String?, postponedUntil: String?) =
+            change(id) { it.copy(startedOn = startedOn, postponedUntil = postponedUntil) }
         override suspend fun activate(
             id: String,
             activatedOn: String,
@@ -110,8 +116,6 @@ class FakeDatabase {
             topics[id] = topic.copy(activatedOn = activatedOn, rung = rung, nextDue = nextDue)
             return 1
         }
-        override suspend fun unschedule(id: String) =
-            change(id) { it.copy(activatedOn = null, nextDue = null, rung = 1) }
         override suspend fun setArchivedAt(id: String, archivedAt: Long?) =
             change(id) { it.copy(archivedAt = archivedAt) }
         override suspend fun deleteById(id: String): Int {
@@ -135,7 +139,7 @@ class FakeDatabase {
             reviews.values.filter { it.topicId == topicId }.sortedByDescending { it.doneAt }
         }
         override suspend fun countDone(from: Long, until: Long) = reviews.values.count {
-            it.action.name == "DONE" && it.doneAt >= from && it.doneAt < until
+            it.action.name != "RESET" && it.doneAt >= from && it.doneAt < until
         }
         override fun observeAll() = read { reviews.values.toList() }
         override suspend fun getAll() = reviews.values.toList()

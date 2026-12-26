@@ -14,11 +14,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
+import com.recall.app.R
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
-// Pure-black AMOLED tokens (SPEC.md). Two inks; chromatic colour marks state only.
+// Pure-black AMOLED tokens, from the ledger mockup. Chromatic colour marks state only.
 private val Black = Color(0xFF000000)
 private val Elevated = Color(0xFF0A0A0C)
 private val Pressed = Color(0xFF121216)
@@ -27,13 +32,38 @@ private val Ink = Color(0xFFF5F5F7)
 private val InkMuted = Color(0xFF8E8E98)
 private val Outline = Color(0xFF52525B)
 private val Danger = Color(0xFFFF453A)
-private val DangerContainer = Color(0xFF2A1110)
+private val DangerContainer = Color(0xFF1F0D0C)
 
-/** Chromatic accents. Each one marks a state; nothing decorative uses them. */
+/** State colours and the two quieter greys. */
 object RecallColors {
     val Overdue = Danger
     val Progress = Color(0xFF38B2AC)
+    val Pass = Color(0xFF30D158)
+    val Due = Color(0xFFE5E5EA)
+    /** Captions and subtitles. */
+    val Faint = Outline
 }
+
+val Inter = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold)
+)
+
+val Mono = FontFamily(
+    Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
+    Font(R.font.jetbrains_mono_medium, FontWeight.Medium),
+    Font(R.font.jetbrains_mono_semibold, FontWeight.SemiBold)
+)
+
+/** The mockup's monospace line: subtitles, dates and figures. */
+fun monoStyle(size: Float, weight: FontWeight = FontWeight.Normal): TextStyle = TextStyle(
+    fontFamily = Mono,
+    fontWeight = weight,
+    fontSize = size.sp,
+    lineHeight = (size * 1.4f).sp,
+    fontFeatureSettings = "tnum"
+)
 
 // Every role is set, so no Material default tint can show through.
 private val AmoledColors = darkColorScheme(
@@ -75,27 +105,31 @@ private val AmoledColors = darkColorScheme(
     surfaceDim = Black
 )
 
-/** Tabular numerals everywhere, so counts and dates never shift width. */
-private val TabularTypography = Typography().run {
-    val tnum = "tnum"
-    copy(
-        displayLarge = displayLarge.copy(fontFeatureSettings = tnum),
-        displayMedium = displayMedium.copy(fontFeatureSettings = tnum, fontWeight = FontWeight.Bold),
-        displaySmall = displaySmall.copy(fontFeatureSettings = tnum),
-        headlineLarge = headlineLarge.copy(fontFeatureSettings = tnum),
-        headlineMedium = headlineMedium.copy(fontFeatureSettings = tnum),
-        headlineSmall = headlineSmall.copy(fontFeatureSettings = tnum, fontWeight = FontWeight.SemiBold),
-        titleLarge = titleLarge.copy(fontFeatureSettings = tnum, fontWeight = FontWeight.SemiBold),
-        titleMedium = titleMedium.copy(fontFeatureSettings = tnum),
-        titleSmall = titleSmall.copy(fontFeatureSettings = tnum),
-        bodyLarge = bodyLarge.copy(fontFeatureSettings = tnum),
-        bodyMedium = bodyMedium.copy(fontFeatureSettings = tnum),
-        bodySmall = bodySmall.copy(fontFeatureSettings = tnum),
-        labelLarge = labelLarge.copy(fontFeatureSettings = tnum),
-        labelMedium = labelMedium.copy(fontFeatureSettings = tnum),
-        labelSmall = labelSmall.copy(fontFeatureSettings = tnum)
-    )
-}
+private fun sans(size: Float, weight: FontWeight = FontWeight.Normal): TextStyle = TextStyle(
+    fontFamily = Inter,
+    fontWeight = weight,
+    fontSize = size.sp,
+    lineHeight = (size * 1.4f).sp,
+    fontFeatureSettings = "tnum" // counts and dates never shift width
+)
+
+private val LedgerTypography = Typography(
+    displayLarge = sans(36f, FontWeight.SemiBold),
+    displayMedium = sans(30f, FontWeight.SemiBold),
+    displaySmall = sans(26f, FontWeight.SemiBold),
+    headlineLarge = sans(24f, FontWeight.SemiBold),
+    headlineMedium = sans(21f, FontWeight.SemiBold),
+    headlineSmall = sans(18f, FontWeight.SemiBold),
+    titleLarge = sans(17f, FontWeight.SemiBold),
+    titleMedium = sans(14f, FontWeight.SemiBold),
+    titleSmall = sans(13f, FontWeight.SemiBold),
+    bodyLarge = sans(13f, FontWeight.Medium),
+    bodyMedium = sans(12.5f),
+    bodySmall = sans(11f),
+    labelLarge = sans(12f, FontWeight.SemiBold),
+    labelMedium = sans(10.5f, FontWeight.Medium),
+    labelSmall = sans(10f, FontWeight.Medium)
+)
 
 private val RecallShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
@@ -123,6 +157,6 @@ fun RecallTheme(content: @Composable () -> Unit) {
         }
     }
 
-    MaterialTheme(colorScheme = AmoledColors, typography = TabularTypography,
+    MaterialTheme(colorScheme = AmoledColors, typography = LedgerTypography,
         shapes = RecallShapes, content = content)
 }

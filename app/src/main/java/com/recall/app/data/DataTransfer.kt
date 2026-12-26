@@ -28,7 +28,7 @@ class DataTransfer(
         val all = Scheduler.ledger(topics.getScheduled().mapNotNull { it.toSchedItem() }, today)
         return DigestCounts(
             dueToday = all.count { it.nextDue == today },
-            overdue = all.count { it.nextDue < today }
+            overdue = all.count { it.lateSince < today }
         )
     }
 
@@ -106,7 +106,7 @@ class DataTransfer(
 
     // ladder_days is metadata; it always reflects Ladder.kt, never an imported value.
     private suspend fun seedRequiredSettings() {
-        settings.put(SettingEntity("schema_version", "4"))
+        settings.put(SettingEntity("schema_version", "5"))
         settings.put(SettingEntity("ladder_days", Ladder.intervals.joinToString(",")))
     }
 

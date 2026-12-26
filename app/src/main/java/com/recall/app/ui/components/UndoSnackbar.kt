@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.recall.app.data.ReadingAction
 import com.recall.app.data.UndoToken
+import com.recall.app.ui.theme.RecallColors
 import com.recall.app.ui.theme.sheetBorder
 
 /** Visible while token is non-null. The ViewModel owns the timeout. */
@@ -36,13 +37,15 @@ fun UndoSnackbar(
         val message = if (title == null) {
             when (token) {
                 is UndoToken.Done -> "Marked done"
-                is UndoToken.Reset -> "Reset to Stage 1"
+                is UndoToken.Held -> "Held"
+                is UndoToken.Reset -> "Lapsed"
                 is UndoToken.Snoozed -> "Snoozed"
                 is UndoToken.Archived -> "Archived"
             }
         } else {
             val verb = when (token) {
                 is UndoToken.Done -> "Passed"
+                is UndoToken.Held -> "Held"
                 is UndoToken.Reset -> "Lapsed"
                 is UndoToken.Snoozed -> "Snoozed"
                 is UndoToken.Archived -> "Archived"
@@ -64,7 +67,9 @@ fun UndoSnackbar(
                 .sheetBorder(SnackbarDefaults.shape),
             action = {
                 data.visuals.actionLabel?.let { label ->
-                    TextButton(onClick = { data.performAction() }) { Text(label) }
+                    TextButton(onClick = { data.performAction() }) {
+                        Text(label.uppercase(), color = RecallColors.Progress)
+                    }
                 }
             }
         ) { Text(data.visuals.message) }
@@ -74,6 +79,7 @@ fun UndoSnackbar(
 /** The wording of the lasting Undo button. */
 fun undoLabel(action: ReadingAction): String = when (action) {
     ReadingAction.PASS -> "Pass"
+    ReadingAction.HOLD -> "Hold"
     ReadingAction.LAPSE -> "Lapse"
     ReadingAction.SNOOZE -> "Snooze"
 }

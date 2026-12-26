@@ -49,6 +49,12 @@ data class TodayUiState(
     val dueNow: Int = 0,
     val remaining: Int = 0,
     val rows: List<TodayRow> = emptyList(),
+    /** How many rows match the chip, before the daily cap. */
+    val matching: Int = 0,
+    /** One chip per system with something due; a null id is Untagged. */
+    val systems: List<Pair<String?, String>> = emptyList(),
+    /** The selected chip: null is All, [UNTAGGED_CHIP] is Untagged. */
+    val filter: String? = null,
     val expanded: Boolean = false,
     val hasTopics: Boolean = false, // activated topics
     val hasDrafts: Boolean = false,
@@ -57,6 +63,8 @@ data class TodayUiState(
     val lastReading: LastReading? = null
 )
 
+const val UNTAGGED_CHIP = "untagged"
+
 data class PendingUndo(val token: UndoToken, val title: String? = null)
 
 class TodayViewModel(private val repository: Repository) : ViewModel() {
@@ -64,13 +72,18 @@ class TodayViewModel(private val repository: Repository) : ViewModel() {
     private val date = MutableStateFlow(LocalDate.now())
     private val expanded = MutableStateFlow(false)
 
+    private val filter = MutableStateFlow<String?>(null)
+
     /** All due calculations run on Dispatchers.Default (see flowOn). */
     val uiState: StateFlow<TodayUiState> =
         combine(
-            date, repository.observeToday(), expanded, repository.observeLastReading()
-        ) { day, snapshot, open, last ->
+            date,
+            repository.observeToday(),
+            combine(expanded, filter) { open, chip -> open to chip },
+            repository.observeLastReading()
+        ) { day, snapshot, (open, chip), last ->
             val zone = ZoneId.systemDefault()
-            assemble(day, snapshot, open).copy(
+            assemble(day, snapshot, open, chip).copy(
                 lastReading = last?.takeIf {
                     Scheduler.localDate(Instant.ofEpochMilli(it.actedAt), zone) == day
                 }
@@ -101,6 +114,12 @@ class TodayViewModel(private val repository: Repository) : ViewModel() {
     fun pass(row: TodayRow) = perform(row) { repository.markDone(row.id) }
 
     fun lapse(row: TodayRow) = perform(row) { repository.reset(row.id) }
+
+    fun hold(row: TodayRow) = perform(row) { repository.hold(row.id) }
+
+    fun setFilter(chip: String?) {
+        filter.value = chip
+    }
 
     fun snooze(row: TodayRow, by: Snooze) = perform(row) { repository.snooze(row.id, by) }
 
@@ -143,7 +162,12 @@ class TodayViewModel(private val repository: Repository) : ViewModel() {
         }
     }
 
-    private fun assemble(today: LocalDate, snapshot: TodaySnapshot, open: Boolean): TodayUiState {
+    private fun assemble(
+        today: LocalDate,
+        snapshot: TodaySnapshot,
+        open: Boolean,
+        chip: String?
+    ): TodayUiState {
         val byId = snapshot.topics.associateBy { it.id }
         val systemNames = snapshot.systems.associate { it.id to it.name }
         val items = snapshot.topics.mapNotNull { it.toSchedItem() }
@@ -151,7 +175,17 @@ class TodayViewModel(private val repository: Repository) : ViewModel() {
         val history = snapshot.reviews.groupBy { it.topicId }
         val zone = ZoneId.systemDefault()
 
-        val rows = Scheduler.cap(pending, open).visible.map { item ->
+        fun chipOf(id: String) = byId.getValue(id).systemId ?: UNTAGGED_CHIP
+        val present = pending.mapTo(HashSet()) { chipOf(it.id) }
+        val chips: List<Pair<String?, String>> =
+            snapshot.systems.sortedBy { it.sortOrder }.filter { it.id in present }
+                .map { it.id to it.name } +
+                if (UNTAGGED_CHIP in present) listOf(UNTAGGED_CHIP to "Untagged") else emptyList()
+        // A chip with nothing left falls back to All.
+        val selected = chip?.takeIf { it in present }
+        val matching = pending.filter { selected == null || chipOf(it.id) == selected }
+
+        val rows = Scheduler.cap(matching, open).visible.map { item ->
             val topic = byId.getValue(item.id)
             val reviews = history[item.id].orEmpty()
             TodayRow(
@@ -160,7 +194,7 @@ class TodayViewModel(private val repository: Repository) : ViewModel() {
                 systemName = topic.systemId?.let(systemNames::get),
                 rung = topic.rung,
                 dueDate = item.nextDue,
-                daysOverdue = ChronoUnit.DAYS.between(item.nextDue, today),
+                daysOverdue = ChronoUnit.DAYS.between(item.lateSince, today),
                 lastReviewed = reviews.maxOfOrNull { it.doneAt }
                     ?.let { Scheduler.localDate(Instant.ofEpochMilli(it), zone) },
                 lapses = reviews.count { it.action == ReviewAction.RESET },
@@ -171,10 +205,13 @@ class TodayViewModel(private val repository: Repository) : ViewModel() {
 
         return TodayUiState(
             loading = false,
-            overdue = pending.count { it.nextDue < today },
-            dueNow = pending.count { it.nextDue == today },
+            overdue = pending.count { it.lateSince < today },
+            dueNow = pending.count { it.lateSince >= today },
             remaining = pending.size,
             rows = rows,
+            matching = matching.size,
+            systems = chips,
+            filter = selected,
             expanded = open,
             hasTopics = snapshot.topics.any { it.archivedAt == null },
             hasDrafts = snapshot.hasDrafts,

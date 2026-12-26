@@ -44,6 +44,8 @@ data class TopicFormState(
     val systems: List<SystemEntity> = emptyList(),
     /** True while the topic being added or edited has not had its Day 0. */
     val canStart: Boolean = false,
+    /** True if it could be started as a reading. */
+    val canRead: Boolean = false,
     /** Set when editing a subtopic; its system follows the parent. */
     val parentTitle: String? = null,
     /** Only a topic outside any group can be a Quick reading. */
@@ -103,7 +105,11 @@ class LibraryViewModel(
         savedState[KEY_FILTER] = filter.key
     }
 
-    /** One tap from a Draft row. The repository ignores a second tap. */
+    fun startReading(topicId: String) {
+        viewModelScope.launch { repository.startReading(topicId) }
+    }
+
+    /** One tap from a started row. The repository ignores a second tap. */
     fun startDay0(topicId: String) {
         viewModelScope.launch { repository.startDay0(topicId) }
     }
@@ -121,15 +127,16 @@ class LibraryViewModel(
         }
     }
 
-    fun save(startDay0: Boolean) {
+    fun save(startDay0: Boolean, startReading: Boolean = false) {
         val current = formState.value
         if (!current.loaded || saving || current.finished) return
         saving = true
         viewModelScope.launch {
             val result = if (editId == null) {
-                repository.createTopic(current.draft, startDay0)
+                repository.createTopic(current.draft, startDay0, startReading)
             } else {
                 repository.updateTopic(editId, current.draft, startDay0)
+                    .also { if (startReading) repository.startReading(editId) }
             }
             when (result) {
                 is SaveResult.Saved -> formState.update { it.copy(finished = true) }
@@ -172,6 +179,9 @@ class LibraryViewModel(
                     parentTitle = parentTitle,
                     canStart = existing == null ||
                         (existing.isDraft && existing.archivedAt == null && !container),
+                    canRead = existing == null ||
+                        (existing.isDraft && !existing.isStarted &&
+                            existing.archivedAt == null && !container),
                     canBeQuick = existing?.parentId == null && !container,
                     loaded = true
                 )
